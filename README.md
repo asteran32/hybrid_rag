@@ -290,6 +290,8 @@ Phase 4 개발 시 이 명령으로 단위·통합 테스트 73개가 통과했�
 
 Phase 3에서는 같은 표본 DB와 로컬 생성 모델로 CLI 및 HTTP 요청을 실행하고, 반환된 인용 위치를 원본 JSON과 대조했습니다. [Phase 3 검증 방법과 결과](experiments/phase3-verification.md)
 
+Phase 4의 30문항 파일럿에는 하이브리드 검색의 문항별 결과, OpenAI 다단계 검색의 실행 상태와 비용 기록을 남겼습니다. [Phase 4 OpenAI 파일럿 보고서](experiments/phase4-openai-pilot30.md)
+
 ## Retrieval & Answering Policy
 
 1. 사용자의 질문과 필요 메타데이터를 분석합니다.
