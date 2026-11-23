@@ -1,0 +1,1398 @@
+{
+  "experiment": "Phase 4 OpenAI pilot on EnterpriseRAG-Bench",
+  "runtime_commit": "41c92ad",
+  "first_question_started_at": "2026-11-23T05:31:02.166033+00:00",
+  "last_question_saved_at": "2026-11-23T05:35:07.693840+00:00",
+  "dataset_version": "d36685e273713975ee20299bbf1ab64165575b3c",
+  "questions_sha256": "f9524b9157cd43aae36b99333a124738804306ea6d07f332d49faa6d3d147905",
+  "corpus": {
+    "sha256": "8d8280874bc9b164b20acbd423b3a0d27a379818e9191c8afda2395601e7a7b3",
+    "chunks": 1248,
+    "indexed_chunks": 1248,
+    "by_source": {
+      "confluence": 20,
+      "fireflies": 20,
+      "github": 20,
+      "gmail": 20,
+      "google_drive": 20,
+      "hubspot": 20,
+      "jira": 20,
+      "linear": 20,
+      "slack": 20
+    },
+    "chunking": [
+      {
+        "chunk_size": 1200,
+        "chunk_overlap": 160,
+        "documents": 180
+      }
+    ]
+  },
+  "embedding": {
+    "provider": "model2vec",
+    "model": "minishlab/potion-base-8M",
+    "dimensions": 256,
+    "revision": "bf8b056651a2c21b8d2565580b8569da283cab23"
+  },
+  "sampling_seed": 42,
+  "settings": {
+    "model": "gpt-5.4-mini",
+    "max_retries": 2,
+    "max_seconds": 60.0,
+    "max_tokens": 64000,
+    "max_cost_usd": "0.05",
+    "input_usd_per_million": "0.75",
+    "output_usd_per_million": "4.50"
+  },
+  "top_k_chunks": 10,
+  "candidates_per_retriever": 50,
+  "rrf_constant": 60,
+  "models_returned": {
+    "gpt-5.4-mini-2026-03-17": 109
+  },
+  "scope": {
+    "source_types": [
+      "confluence",
+      "fireflies",
+      "github",
+      "gmail",
+      "google_drive",
+      "hubspot",
+      "jira",
+      "linear",
+      "slack"
+    ],
+    "document_ids": null
+  },
+  "completed": 30,
+  "cohorts": {
+    "all": {
+      "questions": 30,
+      "eligible_questions": 27,
+      "c2": {
+        "recall@1": 0.5925925925925926,
+        "recall@5": 0.7083333333333334,
+        "recall@10": 0.7083333333333334,
+        "mrr": 0.6759259259259259,
+        "hits_at_1": 17,
+        "hits_at_10": 21
+      },
+      "c3": {
+        "recall@1": 0.5555555555555556,
+        "recall@5": 0.6296296296296297,
+        "recall@10": 0.6296296296296297,
+        "mrr": 0.6203703703703703,
+        "hits_at_1": 16,
+        "hits_at_10": 18
+      },
+      "answer_status": {
+        "abstained": 28,
+        "answered": 1,
+        "partial": 1
+      }
+    },
+    "with_gold_in_db": {
+      "questions": 24,
+      "eligible_questions": 24,
+      "c2": {
+        "recall@1": 0.6666666666666666,
+        "recall@5": 0.796875,
+        "recall@10": 0.796875,
+        "mrr": 0.7604166666666666,
+        "hits_at_1": 17,
+        "hits_at_10": 21
+      },
+      "c3": {
+        "recall@1": 0.625,
+        "recall@5": 0.7083333333333334,
+        "recall@10": 0.7083333333333334,
+        "mrr": 0.6979166666666666,
+        "hits_at_1": 16,
+        "hits_at_10": 18
+      },
+      "answer_status": {
+        "abstained": 22,
+        "answered": 1,
+        "partial": 1
+      }
+    },
+    "full": {
+      "questions": 20,
+      "eligible_questions": 20,
+      "c2": {
+        "recall@1": 0.75,
+        "recall@5": 0.9,
+        "recall@10": 0.9,
+        "mrr": 0.8,
+        "hits_at_1": 15,
+        "hits_at_10": 18
+      },
+      "c3": {
+        "recall@1": 0.7,
+        "recall@5": 0.8,
+        "recall@10": 0.8,
+        "mrr": 0.7375,
+        "hits_at_1": 14,
+        "hits_at_10": 16
+      },
+      "answer_status": {
+        "abstained": 18,
+        "answered": 1,
+        "partial": 1
+      }
+    },
+    "partial": {
+      "questions": 4,
+      "eligible_questions": 4,
+      "c2": {
+        "recall@1": 0.25,
+        "recall@5": 0.28125,
+        "recall@10": 0.28125,
+        "mrr": 0.5625,
+        "hits_at_1": 2,
+        "hits_at_10": 3
+      },
+      "c3": {
+        "recall@1": 0.25,
+        "recall@5": 0.25,
+        "recall@10": 0.25,
+        "mrr": 0.5,
+        "hits_at_1": 2,
+        "hits_at_10": 2
+      },
+      "answer_status": {
+        "abstained": 4
+      }
+    },
+    "outside": {
+      "questions": 3,
+      "eligible_questions": 3,
+      "c2": {
+        "recall@1": 0.0,
+        "recall@5": 0.0,
+        "recall@10": 0.0,
+        "mrr": 0.0,
+        "hits_at_1": 0,
+        "hits_at_10": 0
+      },
+      "c3": {
+        "recall@1": 0.0,
+        "recall@5": 0.0,
+        "recall@10": 0.0,
+        "mrr": 0.0,
+        "hits_at_1": 0,
+        "hits_at_10": 0
+      },
+      "answer_status": {
+        "abstained": 3
+      }
+    },
+    "info_not_found": {
+      "questions": 3,
+      "eligible_questions": 0,
+      "c2": null,
+      "c3": null,
+      "answer_status": {
+        "abstained": 3
+      }
+    }
+  },
+  "run_stages": {
+    "first5": {
+      "questions": 5,
+      "calls": 18,
+      "prompt_tokens": 34172,
+      "completion_tokens": 992,
+      "usage_cost_usd": "0.03009300"
+    },
+    "remaining25": {
+      "questions": 25,
+      "calls": 91,
+      "prompt_tokens": 182577,
+      "completion_tokens": 6412,
+      "usage_cost_usd": "0.16578675"
+    }
+  },
+  "totals": {
+    "model_calls": 109,
+    "input": 216749,
+    "output": 7404,
+    "cached": 0,
+    "claims": 2,
+    "citations": 2,
+    "gold_citations": 1,
+    "conflict_pairs": 0,
+    "verified_locations": 2,
+    "retry_count": 19,
+    "draft_claims": 35,
+    "different_cited_locations": 2,
+    "tools": {
+      "hybrid": 37,
+      "dense": 18,
+      "keyword": 32
+    },
+    "stops": {
+      "sufficient_evidence": 22,
+      "retry_limit": 7,
+      "no_new_query": 1
+    },
+    "complexity": {
+      "complex": 19,
+      "simple": 11
+    },
+    "retry_dist": {
+      "1": 5,
+      "0": 18,
+      "2": 7
+    },
+    "usage_cost_usd": "0.19587975",
+    "trace_cost_usd": "0.19587975",
+    "stage_usage": {
+      "plan": {
+        "calls": 30,
+        "input": 8139,
+        "output": 2394,
+        "cached_input": 0,
+        "cost": "0.01687725",
+        "trace_cost": "0.01687725"
+      },
+      "review": {
+        "calls": 49,
+        "input": 127721,
+        "output": 2689,
+        "cached_input": 0,
+        "cost": "0.10789125",
+        "trace_cost": "0.10789125"
+      },
+      "generate": {
+        "calls": 30,
+        "input": 80889,
+        "output": 2321,
+        "cached_input": 0,
+        "cost": "0.07111125",
+        "trace_cost": "0.07111125"
+      }
+    },
+    "latency_ms": {
+      "c2_ms": {
+        "mean": 21.35517080023419,
+        "median": 17.355395990307443,
+        "p95": 33.42716669430956
+      },
+      "c3_ms": {
+        "mean": 7688.210933333334,
+        "median": 7064.063,
+        "p95": 12688.04855
+      },
+      "c3_tool_ms": {
+        "mean": 189.25623333333334,
+        "median": 159.73700000000002,
+        "p95": 323.93625000000003
+      }
+    }
+  },
+  "paired_on_24_with_gold_in_corpus": {
+    "recall@1": {
+      "improved": 1,
+      "equal": 21,
+      "worsened": 2
+    },
+    "recall@10": {
+      "improved": 0,
+      "equal": 21,
+      "worsened": 3
+    },
+    "mrr": {
+      "improved": 1,
+      "equal": 19,
+      "worsened": 4
+    }
+  },
+  "initial_c3_recovery_on_24": {
+    "initial_misses": 6,
+    "initial_misses_retried": 5,
+    "recovered": 0
+  },
+  "answer_audit": {
+    "questions_with_draft_claims": 23,
+    "questions_where_all_draft_claims_were_dropped": 21,
+    "sufficient_evidence_then_abstained": 21,
+    "reference_facts_total_on_27_gold_questions": 96,
+    "reference_facts_found_in_final_answer_text": 1,
+    "final_answer_text_review": {
+      "qst_0169": {
+        "reference_facts_matched": [
+          1
+        ],
+        "finding": "최종 답변이 담당자 Maya Patel을 맞혔다. 두 번째 기준 사실인 직책은 답변 문장에 포함되지 않았다."
+      },
+      "qst_0280": {
+        "reference_facts_matched": [],
+        "finding": "다른 제품의 30일 보관 기간을 제시했다. 질문한 감사 로그의 hot 90일, cold 1년 중 일치하는 사실이 없다."
+      }
+    }
+  },
+  "questions": [
+    {
+      "position": 1,
+      "question_id": "qst_0300",
+      "group": "full",
+      "gold_docs": 1,
+      "gold_docs_in_corpus": 1,
+      "c2_gold_ranks": [],
+      "c3_initial_gold_ranks": [],
+      "c3_gold_ranks": [],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "sufficient_evidence",
+      "limitations": [
+        "insufficient_evidence"
+      ],
+      "complexity": "complex",
+      "tools": [
+        "hybrid",
+        "dense",
+        "keyword",
+        "keyword"
+      ],
+      "retries": 1,
+      "calls": 4,
+      "input_tokens": 7700,
+      "output_tokens": 306,
+      "usage_cost_usd": "0.00715200",
+      "c2_search_ms": 117.048,
+      "c3_end_to_end_ms": 8176.269
+    },
+    {
+      "position": 2,
+      "question_id": "qst_0051",
+      "group": "full",
+      "gold_docs": 1,
+      "gold_docs_in_corpus": 1,
+      "c2_gold_ranks": [
+        4
+      ],
+      "c3_initial_gold_ranks": [
+        4
+      ],
+      "c3_gold_ranks": [
+        4
+      ],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "sufficient_evidence",
+      "limitations": [
+        "unsupported_claim",
+        "insufficient_evidence"
+      ],
+      "complexity": "simple",
+      "tools": [
+        "hybrid"
+      ],
+      "retries": 0,
+      "calls": 3,
+      "input_tokens": 4975,
+      "output_tokens": 172,
+      "usage_cost_usd": "0.00450525",
+      "c2_search_ms": 17.438,
+      "c3_end_to_end_ms": 11785.487
+    },
+    {
+      "position": 3,
+      "question_id": "qst_0169",
+      "group": "full",
+      "gold_docs": 1,
+      "gold_docs_in_corpus": 1,
+      "c2_gold_ranks": [
+        1
+      ],
+      "c3_initial_gold_ranks": [
+        1
+      ],
+      "c3_gold_ranks": [
+        1
+      ],
+      "answer_status": "answered",
+      "claims": 1,
+      "citations": 1,
+      "gold_citations": 1,
+      "stop_reason": "sufficient_evidence",
+      "limitations": [],
+      "complexity": "simple",
+      "tools": [
+        "hybrid"
+      ],
+      "retries": 0,
+      "calls": 3,
+      "input_tokens": 4906,
+      "output_tokens": 124,
+      "usage_cost_usd": "0.00423750",
+      "c2_search_ms": 13.621,
+      "c3_end_to_end_ms": 6221.789
+    },
+    {
+      "position": 4,
+      "question_id": "qst_0430",
+      "group": "partial",
+      "gold_docs": 2,
+      "gold_docs_in_corpus": 1,
+      "c2_gold_ranks": [
+        1
+      ],
+      "c3_initial_gold_ranks": [
+        1
+      ],
+      "c3_gold_ranks": [
+        1
+      ],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "sufficient_evidence",
+      "limitations": [
+        "unsupported_claim",
+        "insufficient_evidence"
+      ],
+      "complexity": "simple",
+      "tools": [
+        "hybrid"
+      ],
+      "retries": 0,
+      "calls": 3,
+      "input_tokens": 5350,
+      "output_tokens": 154,
+      "usage_cost_usd": "0.00470550",
+      "c2_search_ms": 12.471,
+      "c3_end_to_end_ms": 7071.431
+    },
+    {
+      "position": 5,
+      "question_id": "qst_0490",
+      "group": "info_not_found",
+      "gold_docs": 0,
+      "gold_docs_in_corpus": 0,
+      "c2_gold_ranks": [],
+      "c3_initial_gold_ranks": [],
+      "c3_gold_ranks": [],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "retry_limit",
+      "limitations": [
+        "insufficient_evidence"
+      ],
+      "complexity": "complex",
+      "tools": [
+        "keyword",
+        "hybrid",
+        "dense",
+        "keyword",
+        "keyword"
+      ],
+      "retries": 2,
+      "calls": 5,
+      "input_tokens": 11241,
+      "output_tokens": 236,
+      "usage_cost_usd": "0.00949275",
+      "c2_search_ms": 22.564,
+      "c3_end_to_end_ms": 5248.995
+    },
+    {
+      "position": 6,
+      "question_id": "qst_0041",
+      "group": "full",
+      "gold_docs": 1,
+      "gold_docs_in_corpus": 1,
+      "c2_gold_ranks": [
+        1
+      ],
+      "c3_initial_gold_ranks": [
+        1
+      ],
+      "c3_gold_ranks": [
+        1
+      ],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "sufficient_evidence",
+      "limitations": [
+        "unsupported_claim",
+        "insufficient_evidence"
+      ],
+      "complexity": "simple",
+      "tools": [
+        "hybrid"
+      ],
+      "retries": 0,
+      "calls": 3,
+      "input_tokens": 5547,
+      "output_tokens": 154,
+      "usage_cost_usd": "0.00485325",
+      "c2_search_ms": 16.182,
+      "c3_end_to_end_ms": 7923.137
+    },
+    {
+      "position": 7,
+      "question_id": "qst_0091",
+      "group": "full",
+      "gold_docs": 1,
+      "gold_docs_in_corpus": 1,
+      "c2_gold_ranks": [
+        1
+      ],
+      "c3_initial_gold_ranks": [
+        1
+      ],
+      "c3_gold_ranks": [
+        1
+      ],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "sufficient_evidence",
+      "limitations": [
+        "unsupported_claim",
+        "insufficient_evidence"
+      ],
+      "complexity": "simple",
+      "tools": [
+        "hybrid"
+      ],
+      "retries": 0,
+      "calls": 3,
+      "input_tokens": 5408,
+      "output_tokens": 158,
+      "usage_cost_usd": "0.00476700",
+      "c2_search_ms": 17.169,
+      "c3_end_to_end_ms": 6711.854
+    },
+    {
+      "position": 8,
+      "question_id": "qst_0159",
+      "group": "full",
+      "gold_docs": 1,
+      "gold_docs_in_corpus": 1,
+      "c2_gold_ranks": [
+        1
+      ],
+      "c3_initial_gold_ranks": [
+        1
+      ],
+      "c3_gold_ranks": [
+        1
+      ],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "sufficient_evidence",
+      "limitations": [
+        "unsupported_claim",
+        "insufficient_evidence"
+      ],
+      "complexity": "complex",
+      "tools": [
+        "hybrid",
+        "dense",
+        "keyword"
+      ],
+      "retries": 0,
+      "calls": 3,
+      "input_tokens": 6043,
+      "output_tokens": 320,
+      "usage_cost_usd": "0.00597225",
+      "c2_search_ms": 13.636,
+      "c3_end_to_end_ms": 4138.687
+    },
+    {
+      "position": 9,
+      "question_id": "qst_0172",
+      "group": "full",
+      "gold_docs": 1,
+      "gold_docs_in_corpus": 1,
+      "c2_gold_ranks": [
+        1
+      ],
+      "c3_initial_gold_ranks": [
+        1
+      ],
+      "c3_gold_ranks": [
+        1
+      ],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "sufficient_evidence",
+      "limitations": [
+        "unsupported_claim",
+        "insufficient_evidence"
+      ],
+      "complexity": "complex",
+      "tools": [
+        "hybrid",
+        "dense",
+        "keyword"
+      ],
+      "retries": 0,
+      "calls": 3,
+      "input_tokens": 5676,
+      "output_tokens": 300,
+      "usage_cost_usd": "0.005607",
+      "c2_search_ms": 16.47,
+      "c3_end_to_end_ms": 9183.667
+    },
+    {
+      "position": 10,
+      "question_id": "qst_0298",
+      "group": "full",
+      "gold_docs": 1,
+      "gold_docs_in_corpus": 1,
+      "c2_gold_ranks": [],
+      "c3_initial_gold_ranks": [],
+      "c3_gold_ranks": [],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "retry_limit",
+      "limitations": [
+        "insufficient_evidence"
+      ],
+      "complexity": "complex",
+      "tools": [
+        "hybrid",
+        "dense",
+        "keyword",
+        "keyword",
+        "keyword"
+      ],
+      "retries": 2,
+      "calls": 5,
+      "input_tokens": 10837,
+      "output_tokens": 252,
+      "usage_cost_usd": "0.00926175",
+      "c2_search_ms": 18.801,
+      "c3_end_to_end_ms": 5729.492
+    },
+    {
+      "position": 11,
+      "question_id": "qst_0054",
+      "group": "full",
+      "gold_docs": 1,
+      "gold_docs_in_corpus": 1,
+      "c2_gold_ranks": [
+        2
+      ],
+      "c3_initial_gold_ranks": [
+        1
+      ],
+      "c3_gold_ranks": [
+        1
+      ],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "sufficient_evidence",
+      "limitations": [
+        "unsupported_claim",
+        "insufficient_evidence"
+      ],
+      "complexity": "complex",
+      "tools": [
+        "hybrid",
+        "hybrid",
+        "dense"
+      ],
+      "retries": 0,
+      "calls": 3,
+      "input_tokens": 5658,
+      "output_tokens": 328,
+      "usage_cost_usd": "0.00571950",
+      "c2_search_ms": 14.148,
+      "c3_end_to_end_ms": 7583.247
+    },
+    {
+      "position": 12,
+      "question_id": "qst_0152",
+      "group": "full",
+      "gold_docs": 1,
+      "gold_docs_in_corpus": 1,
+      "c2_gold_ranks": [
+        1
+      ],
+      "c3_initial_gold_ranks": [
+        1
+      ],
+      "c3_gold_ranks": [
+        1
+      ],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "sufficient_evidence",
+      "limitations": [
+        "unsupported_claim",
+        "insufficient_evidence"
+      ],
+      "complexity": "complex",
+      "tools": [
+        "hybrid",
+        "hybrid",
+        "dense",
+        "keyword"
+      ],
+      "retries": 1,
+      "calls": 4,
+      "input_tokens": 8355,
+      "output_tokens": 435,
+      "usage_cost_usd": "0.00822375",
+      "c2_search_ms": 18.903,
+      "c3_end_to_end_ms": 13426.508
+    },
+    {
+      "position": 13,
+      "question_id": "qst_0280",
+      "group": "full",
+      "gold_docs": 1,
+      "gold_docs_in_corpus": 1,
+      "c2_gold_ranks": [
+        1
+      ],
+      "c3_initial_gold_ranks": [],
+      "c3_gold_ranks": [],
+      "answer_status": "partial",
+      "claims": 1,
+      "citations": 1,
+      "gold_citations": 0,
+      "stop_reason": "retry_limit",
+      "limitations": [
+        "unsupported_claim",
+        "incomplete_evidence"
+      ],
+      "complexity": "complex",
+      "tools": [
+        "hybrid",
+        "dense",
+        "keyword",
+        "keyword",
+        "keyword"
+      ],
+      "retries": 2,
+      "calls": 5,
+      "input_tokens": 10950,
+      "output_tokens": 393,
+      "usage_cost_usd": "0.00998100",
+      "c2_search_ms": 35.036,
+      "c3_end_to_end_ms": 11728.296
+    },
+    {
+      "position": 14,
+      "question_id": "qst_0108",
+      "group": "full",
+      "gold_docs": 1,
+      "gold_docs_in_corpus": 1,
+      "c2_gold_ranks": [
+        1
+      ],
+      "c3_initial_gold_ranks": [
+        1
+      ],
+      "c3_gold_ranks": [
+        1
+      ],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "sufficient_evidence",
+      "limitations": [
+        "unsupported_claim",
+        "insufficient_evidence"
+      ],
+      "complexity": "simple",
+      "tools": [
+        "hybrid"
+      ],
+      "retries": 0,
+      "calls": 3,
+      "input_tokens": 6073,
+      "output_tokens": 157,
+      "usage_cost_usd": "0.00526125",
+      "c2_search_ms": 20.926,
+      "c3_end_to_end_ms": 3249.016
+    },
+    {
+      "position": 15,
+      "question_id": "qst_0014",
+      "group": "full",
+      "gold_docs": 1,
+      "gold_docs_in_corpus": 1,
+      "c2_gold_ranks": [
+        1
+      ],
+      "c3_initial_gold_ranks": [
+        1
+      ],
+      "c3_gold_ranks": [
+        1
+      ],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "sufficient_evidence",
+      "limitations": [
+        "unsupported_claim",
+        "insufficient_evidence"
+      ],
+      "complexity": "simple",
+      "tools": [
+        "hybrid"
+      ],
+      "retries": 0,
+      "calls": 3,
+      "input_tokens": 5600,
+      "output_tokens": 130,
+      "usage_cost_usd": "0.00478500",
+      "c2_search_ms": 14.487,
+      "c3_end_to_end_ms": 6151.616
+    },
+    {
+      "position": 16,
+      "question_id": "qst_0122",
+      "group": "full",
+      "gold_docs": 1,
+      "gold_docs_in_corpus": 1,
+      "c2_gold_ranks": [
+        1
+      ],
+      "c3_initial_gold_ranks": [
+        1
+      ],
+      "c3_gold_ranks": [
+        1
+      ],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "sufficient_evidence",
+      "limitations": [
+        "unsupported_claim",
+        "insufficient_evidence"
+      ],
+      "complexity": "complex",
+      "tools": [
+        "dense",
+        "hybrid",
+        "keyword"
+      ],
+      "retries": 0,
+      "calls": 3,
+      "input_tokens": 5323,
+      "output_tokens": 224,
+      "usage_cost_usd": "0.00500025",
+      "c2_search_ms": 16.294,
+      "c3_end_to_end_ms": 3462.661
+    },
+    {
+      "position": 17,
+      "question_id": "qst_0026",
+      "group": "full",
+      "gold_docs": 1,
+      "gold_docs_in_corpus": 1,
+      "c2_gold_ranks": [
+        1
+      ],
+      "c3_initial_gold_ranks": [
+        1
+      ],
+      "c3_gold_ranks": [
+        1
+      ],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "sufficient_evidence",
+      "limitations": [
+        "unsupported_claim",
+        "insufficient_evidence"
+      ],
+      "complexity": "complex",
+      "tools": [
+        "hybrid",
+        "dense",
+        "keyword"
+      ],
+      "retries": 0,
+      "calls": 3,
+      "input_tokens": 5739,
+      "output_tokens": 249,
+      "usage_cost_usd": "0.00542475",
+      "c2_search_ms": 17.628,
+      "c3_end_to_end_ms": 7056.695
+    },
+    {
+      "position": 18,
+      "question_id": "qst_0173",
+      "group": "full",
+      "gold_docs": 1,
+      "gold_docs_in_corpus": 1,
+      "c2_gold_ranks": [
+        4
+      ],
+      "c3_initial_gold_ranks": [],
+      "c3_gold_ranks": [],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "no_new_query",
+      "limitations": [
+        "insufficient_evidence"
+      ],
+      "complexity": "complex",
+      "tools": [
+        "hybrid",
+        "dense",
+        "keyword",
+        "keyword"
+      ],
+      "retries": 1,
+      "calls": 4,
+      "input_tokens": 8436,
+      "output_tokens": 192,
+      "usage_cost_usd": "0.0071910",
+      "c2_search_ms": 17.457,
+      "c3_end_to_end_ms": 3987.659
+    },
+    {
+      "position": 19,
+      "question_id": "qst_0064",
+      "group": "full",
+      "gold_docs": 1,
+      "gold_docs_in_corpus": 1,
+      "c2_gold_ranks": [
+        1
+      ],
+      "c3_initial_gold_ranks": [
+        3
+      ],
+      "c3_gold_ranks": [
+        2
+      ],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "sufficient_evidence",
+      "limitations": [
+        "unsupported_claim",
+        "insufficient_evidence"
+      ],
+      "complexity": "complex",
+      "tools": [
+        "hybrid",
+        "dense",
+        "keyword",
+        "keyword"
+      ],
+      "retries": 1,
+      "calls": 4,
+      "input_tokens": 8102,
+      "output_tokens": 303,
+      "usage_cost_usd": "0.0074400",
+      "c2_search_ms": 12.098,
+      "c3_end_to_end_ms": 10546.982
+    },
+    {
+      "position": 20,
+      "question_id": "qst_0070",
+      "group": "full",
+      "gold_docs": 1,
+      "gold_docs_in_corpus": 1,
+      "c2_gold_ranks": [
+        1
+      ],
+      "c3_initial_gold_ranks": [
+        1
+      ],
+      "c3_gold_ranks": [
+        1
+      ],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "sufficient_evidence",
+      "limitations": [
+        "unsupported_claim",
+        "insufficient_evidence"
+      ],
+      "complexity": "complex",
+      "tools": [
+        "hybrid",
+        "dense",
+        "dense"
+      ],
+      "retries": 0,
+      "calls": 3,
+      "input_tokens": 5237,
+      "output_tokens": 220,
+      "usage_cost_usd": "0.00491775",
+      "c2_search_ms": 17.273,
+      "c3_end_to_end_ms": 6300.87
+    },
+    {
+      "position": 21,
+      "question_id": "qst_0004",
+      "group": "full",
+      "gold_docs": 1,
+      "gold_docs_in_corpus": 1,
+      "c2_gold_ranks": [
+        1
+      ],
+      "c3_initial_gold_ranks": [
+        1
+      ],
+      "c3_gold_ranks": [
+        1
+      ],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "sufficient_evidence",
+      "limitations": [
+        "unsupported_claim",
+        "insufficient_evidence"
+      ],
+      "complexity": "simple",
+      "tools": [
+        "hybrid"
+      ],
+      "retries": 0,
+      "calls": 3,
+      "input_tokens": 5350,
+      "output_tokens": 193,
+      "usage_cost_usd": "0.00488100",
+      "c2_search_ms": 17.567,
+      "c3_end_to_end_ms": 7831.73
+    },
+    {
+      "position": 22,
+      "question_id": "qst_0033",
+      "group": "full",
+      "gold_docs": 1,
+      "gold_docs_in_corpus": 1,
+      "c2_gold_ranks": [
+        1
+      ],
+      "c3_initial_gold_ranks": [
+        1
+      ],
+      "c3_gold_ranks": [
+        1
+      ],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "sufficient_evidence",
+      "limitations": [
+        "unsupported_claim",
+        "insufficient_evidence"
+      ],
+      "complexity": "simple",
+      "tools": [
+        "hybrid"
+      ],
+      "retries": 0,
+      "calls": 3,
+      "input_tokens": 5664,
+      "output_tokens": 140,
+      "usage_cost_usd": "0.00487800",
+      "c2_search_ms": 17.101,
+      "c3_end_to_end_ms": 6123.985
+    },
+    {
+      "position": 23,
+      "question_id": "qst_0417",
+      "group": "partial",
+      "gold_docs": 2,
+      "gold_docs_in_corpus": 1,
+      "c2_gold_ranks": [],
+      "c3_initial_gold_ranks": [],
+      "c3_gold_ranks": [],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "sufficient_evidence",
+      "limitations": [
+        "unsupported_claim",
+        "insufficient_evidence"
+      ],
+      "complexity": "simple",
+      "tools": [
+        "hybrid",
+        "keyword"
+      ],
+      "retries": 1,
+      "calls": 4,
+      "input_tokens": 7891,
+      "output_tokens": 177,
+      "usage_cost_usd": "0.00671475",
+      "c2_search_ms": 11.382,
+      "c3_end_to_end_ms": 7899.206
+    },
+    {
+      "position": 24,
+      "question_id": "qst_0450",
+      "group": "partial",
+      "gold_docs": 8,
+      "gold_docs_in_corpus": 1,
+      "c2_gold_ranks": [
+        4
+      ],
+      "c3_initial_gold_ranks": [],
+      "c3_gold_ranks": [],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "sufficient_evidence",
+      "limitations": [
+        "unsupported_claim",
+        "insufficient_evidence"
+      ],
+      "complexity": "complex",
+      "tools": [
+        "hybrid",
+        "dense",
+        "keyword"
+      ],
+      "retries": 0,
+      "calls": 3,
+      "input_tokens": 5435,
+      "output_tokens": 330,
+      "usage_cost_usd": "0.00556125",
+      "c2_search_ms": 15.689,
+      "c3_end_to_end_ms": 11154.958
+    },
+    {
+      "position": 25,
+      "question_id": "qst_0415",
+      "group": "partial",
+      "gold_docs": 2,
+      "gold_docs_in_corpus": 1,
+      "c2_gold_ranks": [
+        1
+      ],
+      "c3_initial_gold_ranks": [
+        1
+      ],
+      "c3_gold_ranks": [
+        1
+      ],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "sufficient_evidence",
+      "limitations": [
+        "unsupported_claim",
+        "insufficient_evidence"
+      ],
+      "complexity": "simple",
+      "tools": [
+        "hybrid"
+      ],
+      "retries": 0,
+      "calls": 3,
+      "input_tokens": 5185,
+      "output_tokens": 199,
+      "usage_cost_usd": "0.00478425",
+      "c2_search_ms": 8.794,
+      "c3_end_to_end_ms": 9282.769
+    },
+    {
+      "position": 26,
+      "question_id": "qst_0265",
+      "group": "outside",
+      "gold_docs": 1,
+      "gold_docs_in_corpus": 0,
+      "c2_gold_ranks": [],
+      "c3_initial_gold_ranks": [],
+      "c3_gold_ranks": [],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "retry_limit",
+      "limitations": [
+        "insufficient_evidence"
+      ],
+      "complexity": "complex",
+      "tools": [
+        "hybrid",
+        "dense",
+        "keyword",
+        "keyword",
+        "keyword"
+      ],
+      "retries": 2,
+      "calls": 5,
+      "input_tokens": 10966,
+      "output_tokens": 273,
+      "usage_cost_usd": "0.00945300",
+      "c2_search_ms": 17.944,
+      "c3_end_to_end_ms": 5127.215
+    },
+    {
+      "position": 27,
+      "question_id": "qst_0231",
+      "group": "outside",
+      "gold_docs": 1,
+      "gold_docs_in_corpus": 0,
+      "c2_gold_ranks": [],
+      "c3_initial_gold_ranks": [],
+      "c3_gold_ranks": [],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "sufficient_evidence",
+      "limitations": [
+        "unsupported_claim",
+        "insufficient_evidence"
+      ],
+      "complexity": "complex",
+      "tools": [
+        "hybrid",
+        "hybrid",
+        "dense"
+      ],
+      "retries": 0,
+      "calls": 3,
+      "input_tokens": 5533,
+      "output_tokens": 261,
+      "usage_cost_usd": "0.00532425",
+      "c2_search_ms": 21.007,
+      "c3_end_to_end_ms": 10109.187
+    },
+    {
+      "position": 28,
+      "question_id": "qst_0363",
+      "group": "outside",
+      "gold_docs": 6,
+      "gold_docs_in_corpus": 0,
+      "c2_gold_ranks": [],
+      "c3_initial_gold_ranks": [],
+      "c3_gold_ranks": [],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "retry_limit",
+      "limitations": [
+        "unsupported_claim",
+        "insufficient_evidence"
+      ],
+      "complexity": "complex",
+      "tools": [
+        "hybrid",
+        "hybrid",
+        "hybrid",
+        "hybrid",
+        "keyword"
+      ],
+      "retries": 2,
+      "calls": 5,
+      "input_tokens": 10575,
+      "output_tokens": 521,
+      "usage_cost_usd": "0.01027575",
+      "c2_search_ms": 31.46,
+      "c3_end_to_end_ms": 17236.103
+    },
+    {
+      "position": 29,
+      "question_id": "qst_0499",
+      "group": "info_not_found",
+      "gold_docs": 0,
+      "gold_docs_in_corpus": 0,
+      "c2_gold_ranks": [],
+      "c3_initial_gold_ranks": [],
+      "c3_gold_ranks": [],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "retry_limit",
+      "limitations": [
+        "insufficient_evidence"
+      ],
+      "complexity": "complex",
+      "tools": [
+        "hybrid",
+        "keyword",
+        "hybrid",
+        "keyword",
+        "keyword"
+      ],
+      "retries": 2,
+      "calls": 5,
+      "input_tokens": 11361,
+      "output_tokens": 240,
+      "usage_cost_usd": "0.00960075",
+      "c2_search_ms": 22.085,
+      "c3_end_to_end_ms": 4825.855
+    },
+    {
+      "position": 30,
+      "question_id": "qst_0488",
+      "group": "info_not_found",
+      "gold_docs": 0,
+      "gold_docs_in_corpus": 0,
+      "c2_gold_ranks": [],
+      "c3_initial_gold_ranks": [],
+      "c3_gold_ranks": [],
+      "answer_status": "abstained",
+      "claims": 0,
+      "citations": 0,
+      "gold_citations": 0,
+      "stop_reason": "retry_limit",
+      "limitations": [
+        "insufficient_evidence"
+      ],
+      "complexity": "complex",
+      "tools": [
+        "hybrid",
+        "keyword",
+        "dense",
+        "keyword",
+        "keyword"
+      ],
+      "retries": 2,
+      "calls": 5,
+      "input_tokens": 11633,
+      "output_tokens": 263,
+      "usage_cost_usd": "0.00990825",
+      "c2_search_ms": 27.976,
+      "c3_end_to_end_ms": 5370.962
+    }
+  ]
+}
