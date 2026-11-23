@@ -6,6 +6,8 @@
 
 [워크플로우와 검증 그래프 보기 (HTML)](experiments/workflow-report.html) · 파일을 내려받아 브라우저에서 열면 수집·답변 단계와 표본 실험 결과를 살펴볼 수 있습니다.
 
+하이브리드 검색의 동일한 30개 초안에서 근거 검증 모델을 바꾸고 탈락한 주장을 한 번 재작성했을 때 Onyx Overall Score가 10.00점에서 20.00점으로 올랐습니다. [검증기 비교 실험](experiments/verifier-paired30.md)
+
 ## Overview
 
 **Enterprise Knowledge Agent**는 기업의 여러 내부 데이터 소스에 흩어진 지식을 검색하고, 근거 문서를 확인한 뒤, **출처가 명확한 답변**을 제공하기 위한 프로젝트입니다. [EnterpriseRAG-Bench](https://github.com/onyx-dot-app/EnterpriseRAG-Bench)의 합성 기업 데이터로 일반 RAG와 Agentic Retrieval을 비교·평가합니다.
@@ -271,7 +273,7 @@ LLM과 채팅 어댑터를 제외한 검증은 아래 명령으로 실행합니�
 HF_HUB_OFFLINE=1 uv run --locked --all-extras pytest -q -m 'not llm'
 ```
 
-이 명령으로 단위·통합 테스트 73개가 통과했고 LLM 관련 7개를 제외했습니다. 이 테스트에서 발생한 OpenAI 호출은 0건입니다.
+표본 DB와 별도의 테스트 DB를 지정한 실행에서 85개가 통과했고 실제 검증 가중치 테스트 1개를 건너뛰었으며 LLM 표시 테스트 7개를 제외했습니다. 가중치를 미리 받은 뒤 `RAG_TEST_REAL_VERIFIER=1 HF_HUB_OFFLINE=1` 환경에서 전체 테스트를 실행하면 실제 CPU 모델로 스냅샷 조건·복구 시간 판정도 확인합니다. 이 구성에서 93개가 통과했습니다.
 
 위 데이터 버전은 검증에 사용한 벤치마크 커밋입니다. 다른 버전에서는 자신의 체크아웃이나 배포 식별자를 지정합니다. 평가기는 세 검색기를 같은 읽기 전용 DB 스냅샷에서 실행합니다. 선택한 모델이 모든 청크를 인덱싱했는지 확인하고, 코퍼스·질문 파일 해시, 청크 설정, 모델 리비전, 후보 수, 질문별 검색 순위·점수·소요 시간을 JSON에 저장합니다. 질문 원문만 검색기에 전달합니다.
 
