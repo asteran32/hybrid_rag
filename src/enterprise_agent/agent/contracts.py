@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from enterprise_agent.models import DocumentID
 
-DEFAULT_MODEL = "gpt-5.4-mini-2026-03-17"
+DEFAULT_MODEL = "gpt-5.4-mini"
 PROMPT_VERSION = "agentic-retrieval-v1"
 Tool = Literal["keyword", "dense", "hybrid"]
 Complexity = Literal["simple", "complex"]
@@ -40,7 +40,7 @@ class AgentSettings(BaseModel):
     @model_validator(mode="after")
     def require_model_prices(self) -> Self:
         if (
-            self.model != DEFAULT_MODEL
+            self.model not in {DEFAULT_MODEL, "gpt-5.4-mini-2026-03-17"}
             and not {"input_usd_per_million", "output_usd_per_million"}
             <= self.model_fields_set
         ):

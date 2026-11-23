@@ -14,7 +14,7 @@ from typing import TypedDict
 from dotenv import load_dotenv
 from psycopg import Connection
 
-from enterprise_agent.agent.contracts import AgentSettings
+from enterprise_agent.agent.contracts import DEFAULT_MODEL, AgentSettings
 from enterprise_agent.agent.runtime import run_agent
 from enterprise_agent.embeddings import Embedder, configured_embedder
 from enterprise_agent.evaluation.runner import (
@@ -134,6 +134,7 @@ def run_question(
             entry = {
                 "stage": stage,
                 "id": response.id,
+                "requested_model": model,
                 "model": response.model,
                 "tier": response.service_tier,
                 "usage": response.usage.model_dump() if response.usage else None,
@@ -195,7 +196,7 @@ def main() -> None:
     parser.add_argument(
         "--output",
         type=Path,
-        default=ROOT / "experiments/results/phase4-openai-pilot30",
+        default=ROOT / "experiments/results/phase4-openai-pilot30" / DEFAULT_MODEL,
     )
     args = parser.parse_args()
     load_dotenv(ROOT / ".env")

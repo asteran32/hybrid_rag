@@ -229,7 +229,7 @@ uv run --locked hf download MoritzLaurer/mDeBERTa-v3-base-mnli-xnli \
 
 ### 5. Phase 4 다단계 검색
 
-`agentic`은 OpenAI로 질문을 분류하고 검색 근거를 검토합니다. 답변을 요청하면 같은 OpenAI 모델이 검증할 초안을 생성합니다. 기본 모델은 `gpt-5.4-mini-2026-03-17`이며 기본 검색 인덱스는 기존 로컬 Model2Vec을 사용합니다. 질문과 열람이 허용된 발췌문이 OpenAI로 전송됩니다. [OpenAI 모델과 표준 단가](https://developers.openai.com/api/docs/models/gpt-5.4-mini)
+`agentic`은 OpenAI로 질문을 분류하고 검색 근거를 검토합니다. 답변을 요청하면 같은 OpenAI 모델이 검증할 초안을 생성합니다. 기본 모델은 `gpt-5.4-mini`이며 응답의 `trace.model_calls`에서 각 호출에 사용된 모델 버전을 확인할 수 있습니다. 기본 검색 인덱스는 로컬 Model2Vec을 사용합니다. 질문과 열람이 허용된 발췌문이 OpenAI로 전송됩니다. [OpenAI 모델과 표준 단가](https://developers.openai.com/api/docs/models/gpt-5.4-mini)
 
 1. 단순 질문은 원래 질문으로 하이브리드 검색을 한 번 수행합니다. 복합 질문은 2~3개 하위 질문으로 분해하고 각 질문에 `keyword`, `dense`, `hybrid` 중 하나를 배정합니다.
 2. 여러 검색의 청크 순위를 RRF로 통합합니다. 상위 청크 중 최대 20개에서 원문과 일치하는 발췌문 총 6,000자 이내를 검토하고, 각 하위 질문을 뒷받침하는 인용 위치를 기록합니다.

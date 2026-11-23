@@ -52,6 +52,9 @@ def test_deadline_stops_blocking_work_and_forbids_another_call():
 
 
 def test_model_switch_requires_matching_rates_and_limits_are_finite(monkeypatch):
+    assert AgentSettings().model == "gpt-5.4-mini"
+    monkeypatch.setenv("RAG_AGENT_MODEL", "gpt-5.4-mini-2026-03-17")
+    assert AgentSettings.from_env().output_usd_per_million == Decimal("4.50")
     monkeypatch.setenv("RAG_AGENT_MODEL", "another-model")
     with pytest.raises(ValidationError, match="RAG_AGENT_INPUT_USD_PER_MILLION"):
         AgentSettings.from_env()
