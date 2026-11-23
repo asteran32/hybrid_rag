@@ -1,3 +1,4 @@
+import os
 from types import SimpleNamespace
 
 import numpy as np
@@ -51,3 +52,28 @@ def test_unavailable_verifier_surfaces_an_operational_error(monkeypatch):
     with pytest.raises(entailment.VerificationUnavailable, match="cache") as exc:
         entailment.classify_local([("a", "b")])
     assert "private filesystem detail" not in str(exc.value)
+
+
+@pytest.mark.skipif(
+    os.getenv("RAG_TEST_REAL_VERIFIER") != "1", reason="requires cached NLI weights"
+)
+def test_real_verifier_keeps_conditional_duration_in_mixed_batches():
+    source = (
+        "Escalation: Rollback guarantees + upgrade support coverage for Redwood Private "
+        "(Cascade Financial Group). - With pre-upgrade snapshots in place, service "
+        "restoration is typically on the order of tens of minutes."
+    )
+    truth = source.split(". - ")[1]
+    statements = [
+        truth,
+        truth.replace("tens of minutes", "several days"),
+        "Restoration is guaranteed in tens of minutes even without pre-upgrade snapshots.",
+    ]
+    targets = [(source, s) for s in statements]
+    for neighbors in (
+        [],
+        [("The ferry arrives at noon.", "The ferry arrives.")] * 6,
+        [(source * 3, statements[1])] * 3,
+    ):
+        scores = entailment.classify_local(neighbors + targets)[-3:]
+        assert [s.entailment > 0.50 for s in scores] == [True, False, False]

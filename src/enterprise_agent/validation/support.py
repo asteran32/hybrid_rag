@@ -1,14 +1,44 @@
 import re
 from decimal import Decimal
+from typing import Literal
 from unicodedata import normalize
 
-from enterprise_agent.generation.contracts import AnswerDraft, DraftConflict, Limitation
+from pydantic import BaseModel, Field
+
+from enterprise_agent.generation.contracts import (
+    AnswerDraft,
+    DraftClaim,
+    DraftConflict,
+    Limitation,
+)
 from enterprise_agent.validation.citations import Passage
-from enterprise_agent.validation.entailment import Classifier
+from enterprise_agent.validation.entailment import Classifier, Relation
 
 # Accept support only when it outweighs the other two NLI classes combined.
 ENTAILMENT = 0.50
 CONTRADICTION = 0.90
+
+
+class ClaimCheck(BaseModel):
+    """Evaluation-only record; passage labels resolve against the frozen source map."""
+
+    index: int
+    claim: DraftClaim
+    reason: Literal[
+        "supported",
+        "numeric_mismatch",
+        "acronym_mismatch",
+        "low_support",
+        "contradicted",
+        "invalid_citation",
+        "unverified_conflict",
+        "insufficient_coverage",
+    ]
+    cited_scores: dict[str, Relation] = Field(default_factory=dict)
+    joint_score: Relation | None = None
+    support: list[str] = Field(default_factory=list)
+    counterevidence: list[str] = Field(default_factory=list)
+    counterevidence_scores: dict[str, Relation] = Field(default_factory=dict)
 
 
 def _numeric_text(text: str) -> str:
@@ -26,15 +56,23 @@ def _numbers(text: str) -> set[Decimal]:
     }
 
 
-def _anchors_match(statement: str, evidence: str) -> bool:
+def _anchor_issue(
+    statement: str, evidence: str
+) -> Literal["numeric_mismatch", "acronym_mismatch"] | None:
     # NLI can overlook a changed number or an invented acronym in translated prose.
     acronyms = re.findall(
         r"\b[A-Z][A-Z0-9]{1,}\b", normalize("NFKC", statement), re.ASCII
     )
     words = set(re.findall(r"[a-z0-9]+", normalize("NFKC", evidence).casefold()))
-    return _numbers(statement) <= _numbers(evidence) and all(
-        a.casefold() in words for a in acronyms
-    )
+    if not _numbers(statement) <= _numbers(evidence):
+        return "numeric_mismatch"
+    if any(a.casefold() not in words for a in acronyms):
+        return "acronym_mismatch"
+    return None
+
+
+def _anchors_match(statement: str, evidence: str) -> bool:
+    return _anchor_issue(statement, evidence) is None
 
 
 def _numeric_assertion(text: str) -> tuple[str, Decimal] | None:
@@ -55,7 +93,11 @@ def _numeric_assertion(text: str) -> tuple[str, Decimal] | None:
 
 
 def review_support(
-    draft: AnswerDraft, passages: dict[str, Passage], classify: Classifier
+    draft: AnswerDraft,
+    passages: dict[str, Passage],
+    classify: Classifier,
+    *,
+    checks: list[ClaimCheck] | None = None,
 ) -> tuple[AnswerDraft, list[Limitation]]:
     """Check entailment of cited evidence and search the same context for counterevidence."""
     quotes = {key: passage.text for key, passage in passages.items()}
@@ -74,16 +116,24 @@ def review_support(
     kept = []
     conflicts = []
     issues: list[Limitation] = []
-    for claim in draft.claims if draft.coverage != "insufficient" else []:
+    for index, claim in enumerate(draft.claims):
+        check = ClaimCheck(index=index, claim=claim, reason="insufficient_coverage")
+        if checks is not None:
+            checks.append(check)
+        if draft.coverage == "insufficient":
+            continue
         labels = list(dict.fromkeys(ref.root for ref in claim.citations))
         if not labels or any(label not in passages for label in labels):
+            check.reason = "invalid_citation"
             kept.append(claim)  # The citation validator records invalid references.
             continue
         joined = "\n".join(premises[label] for label in labels)
-        if not _anchors_match(claim.text, " ".join(quotes[label] for label in labels)):
+        issue = _anchor_issue(claim.text, " ".join(quotes[label] for label in labels))
+        if issue:
+            check.reason = issue
             issues.append("unsupported_claim")
             continue
-        candidates.append((claim, labels, joined))
+        candidates.append((check, labels, joined))
         pairs.update(((text, claim.text), None) for text in premises.values())
         if len(labels) > 1:
             pairs[joined, claim.text] = None
@@ -109,7 +159,13 @@ def review_support(
             issues.append("unverified_conflict")
 
     seen = {frozenset((pair.left.root, pair.right.root)) for pair in conflicts}
-    for claim, labels, joined in candidates:
+    for check, labels, joined in candidates:
+        claim = check.claim
+        check.cited_scores = {
+            label: scores[premises[label], claim.text] for label in labels
+        }
+        if len(labels) > 1:
+            check.joint_score = scores[joined, claim.text]
         support = [
             label
             for label in labels
@@ -123,10 +179,21 @@ def review_support(
         ):
             support = labels
         if not support:
+            check.reason = (
+                "contradicted"
+                if any(
+                    r.contradiction >= CONTRADICTION
+                    for r in check.cited_scores.values()
+                )
+                else "low_support"
+            )
             issues.append("unsupported_claim")
             continue
+        check.support = support
         if uncertain.intersection(support):
+            check.reason = "unverified_conflict"
             continue
+        check.reason = "supported"
         kept.append(
             claim.model_copy(
                 update={
@@ -146,6 +213,9 @@ def review_support(
             ):
                 continue
             source = opposing or support[0]
+            check.reason = "contradicted"
+            check.counterevidence.append(label)
+            check.counterevidence_scores[label] = scores[text, claim.text]
             key = frozenset((source, label))
             if key not in seen:
                 conflicts.append(DraftConflict(left=source, right=label))

@@ -220,11 +220,11 @@ curl -sS http://127.0.0.1:8000/answer \
 
 검색 전에 소스·문서 허용 목록을 적용합니다. 생성 직전에 PostgreSQL에서 청크와 원문 구간을 대조하고, 모델에는 질문과 요청별 ID가 붙은 발췌문만 보냅니다. 생성 후에는 전달했던 모든 청크를 다시 읽습니다. 그 사이 문서가 삭제·수정되거나 허용 범위에서 사라지면 전체 답변을 보류합니다. 답변 한 건의 상한은 질문 4,000자, 검색 청크 20개, 근거 본문 6,000자, 생성 1회, 출력 1,200토큰입니다. 생성 제공자 연결 오류는 CLI 종료 코드 1 또는 HTTP 503으로 전달됩니다.
 
-생성된 각 주장은 별도 모델이 인용 구간과 대조합니다. 인용에 실제로 등장하는 숫자와 영문 대문자 약어, 주장을 지지하는 발췌문, 같은 검색 결과 안의 반대 근거를 검사합니다. `unsupported_claim`은 이 검사를 통과하지 못한 주장이 있다는 뜻입니다. NLI 검증기는 고정 리비전의 mDeBERTa 양자화 모델(약 339 MB)을 처음 사용할 때 캐시에 내려받고 CPU에서 실행합니다. 오프라인 실행은 아래 명령으로 검증기를 준비하고, 사용할 검색 모델도 미리 받은 뒤 `HF_HUB_OFFLINE=1`을 설정합니다. [검증 모델](https://huggingface.co/MoritzLaurer/mDeBERTa-v3-base-mnli-xnli)
+생성된 각 주장은 별도 모델이 인용 구간과 대조합니다. 인용에 실제로 등장하는 숫자와 영문 대문자 약어, 주장을 지지하는 발췌문, 같은 검색 결과 안의 반대 근거를 검사합니다. `unsupported_claim`은 이 검사를 통과하지 못한 주장이 있다는 뜻입니다. NLI 검증기는 고정 리비전의 mDeBERTa 비양자화 ONNX 모델(약 1.12 GB)을 CPU에서 실행합니다. 오프라인 실행은 아래 명령으로 검증기를 준비하고, 사용할 검색 모델도 미리 받은 뒤 `HF_HUB_OFFLINE=1`을 설정합니다. [검증 모델](https://huggingface.co/MoritzLaurer/mDeBERTa-v3-base-mnli-xnli)
 
 ```bash
 uv run --locked hf download MoritzLaurer/mDeBERTa-v3-base-mnli-xnli \
-  config.json tokenizer.json onnx/model_quantized.onnx --revision 8adb042d524ecd5c26d3e3ba0e3fbcf7e2d0864c
+  config.json tokenizer.json onnx/model.onnx --revision 8adb042d524ecd5c26d3e3ba0e3fbcf7e2d0864c
 ```
 
 ### 5. Phase 4 다단계 검색

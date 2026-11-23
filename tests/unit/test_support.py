@@ -9,7 +9,7 @@ from enterprise_agent.validation.support import review_support
 YES, NO, UNKNOWN = Relation(0.99, 0.0), Relation(0.01, 0.96), Relation(0.1, 0.1)
 
 
-def review(texts, claims, scores, conflicts=()):
+def review(texts, claims, scores, conflicts=(), *, checks=None):
     passages = {}
     for label, text in texts.items():
         chunk = EvidenceChunk(
@@ -30,7 +30,7 @@ def review(texts, claims, scores, conflicts=()):
         assert len(set(pairs)) == len(pairs)
         return [scores.get(pair, UNKNOWN) for pair in pairs]
 
-    return review_support(draft, passages, classify)
+    return review_support(draft, passages, classify, checks=checks)
 
 
 def fact(text, *labels):
@@ -116,3 +116,29 @@ def test_numeric_conflicts_require_matching_subject_units_and_qualifiers(
         {"A": original, "B": other}, [fact(original, "A")], {(original, original): YES}
     )
     assert bool(out.conflicts) is conflict
+
+
+def test_claim_audit_records_distinct_rejection_reasons_and_source_scores():
+    checks = []
+    source = "The room holds 12 people."
+    claims = [
+        fact("The room holds 20 people.", "A"),
+        fact("ABC owns the room.", "A"),
+        fact("The room is underground.", "A"),
+        fact("There is no room.", "A"),
+        fact(source, "A"),
+        fact(source, "missing"),
+    ]
+    scores = {(source, claims[3]["text"]): NO, (source, source): YES}
+    review({"A": source}, claims, scores, checks=checks)
+    assert [row.reason for row in checks] == [
+        "numeric_mismatch",
+        "acronym_mismatch",
+        "low_support",
+        "contradicted",
+        "supported",
+        "invalid_citation",
+    ]
+    assert checks[0].cited_scores == {}
+    assert checks[2].cited_scores == {"A": UNKNOWN}
+    assert checks[4].support == ["A"]

@@ -31,12 +31,13 @@ class VerificationUnavailable(RuntimeError):
 
 
 @lru_cache(maxsize=1)
-def _load() -> tuple[Tokenizer, InferenceSession, dict[str, int]]:
+def _load(
+    graph: str = "onnx/model.onnx",
+) -> tuple[Tokenizer, InferenceSession, dict[str, int]]:
     import onnxruntime as ort
     from huggingface_hub import snapshot_download
     from tokenizers import Tokenizer
 
-    graph = "onnx/model_quantized.onnx"
     root = Path(
         snapshot_download(
             MODEL,
