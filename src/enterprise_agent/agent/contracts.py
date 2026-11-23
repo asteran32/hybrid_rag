@@ -87,7 +87,7 @@ class ToolCall(BaseModel):
 
 
 class ModelCall(BaseModel):
-    stage: Literal["plan", "review", "embed", "generate"]
+    stage: Literal["plan", "review", "embed", "generate", "repair"]
     model: str
     input_tokens: int
     output_tokens: int
@@ -116,9 +116,9 @@ class AgentTrace(BaseModel):
     tool_calls: list[ToolCall] = Field(default_factory=list)
     model_calls: list[ModelCall] = Field(default_factory=list)
     reviews: list[EvidenceReview] = Field(default_factory=list)
-    last_stage: Literal["scope", "plan", "search", "review", "finish", "generate"] = (
-        "scope"
-    )
+    last_stage: Literal[
+        "scope", "plan", "search", "review", "finish", "generate", "repair"
+    ] = "scope"
     stop_reason: StopReason | None = None
     error_type: str | None = None
     elapsed_ms: float = 0

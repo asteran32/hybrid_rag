@@ -1,13 +1,17 @@
 from decimal import Decimal
 from threading import Event
+from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
 
 from enterprise_agent.agent.budget import Budget, RunStopped
 from enterprise_agent.agent.contracts import DEFAULT_MODEL, AgentSettings, ModelCall
+from enterprise_agent.agent.planning import OpenAIPlanner
 from enterprise_agent.agent.tools import MeteredEmbeddings
 from enterprise_agent.embeddings import ModelSpec
+from enterprise_agent.generation import chat
+from enterprise_agent.generation.contracts import DraftClaim
 
 
 def reservation(inputs=100, outputs=50):
@@ -80,3 +84,44 @@ def test_paid_embedding_uses_shared_ledger_and_remaining_deadline():
     assert budget.trace.accounted_tokens == 1
     assert budget.trace.estimated_cost_usd == Decimal("0.00000002")
     assert budget.trace.model_calls[0].stage == "embed"
+
+
+@pytest.mark.parametrize("limits", [{"max_tokens": 1}, {"max_cost_usd": 0}])
+def test_optional_repair_denied_by_budget_does_not_dispatch_or_charge(
+    monkeypatch, limits
+):
+    budget = Budget(AgentSettings(**limits))
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setattr(
+        chat,
+        "request_completion",
+        lambda *_a, **_kw: pytest.fail("Unexpected dispatch"),
+    )
+    claim = DraftClaim(kind="fact", text="Ari owns snapshots.", citations=["E1.1"])
+    assert (
+        OpenAIPlanner(budget).repair("Who owns it?", {0: claim}, {"E1.1": claim.text})
+        is None
+    )
+    assert not budget.trace.model_calls and budget.trace.accounted_tokens == 0
+
+
+def test_completed_agent_repair_is_metered_as_a_separate_stage(monkeypatch):
+    budget = Budget(AgentSettings())
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    choice = SimpleNamespace(
+        finish_reason="stop",
+        message=SimpleNamespace(refusal=None, content='{"parts":[]}'),
+    )
+    response = SimpleNamespace(
+        model=DEFAULT_MODEL,
+        choices=[choice],
+        usage=SimpleNamespace(prompt_tokens=38, completion_tokens=7),
+    )
+    monkeypatch.setattr(chat, "request_completion", lambda *_a, **_kw: response)
+    claim = DraftClaim(kind="fact", text="Ari owns snapshots.", citations=["E1.1"])
+    repaired = OpenAIPlanner(budget).repair(
+        "Who owns it?", {0: claim}, {"E1.1": claim.text}
+    )
+    assert repaired.info.output_tokens == 7
+    assert budget.trace.accounted_tokens == 45
+    assert budget.trace.last_stage == budget.trace.model_calls[0].stage == "repair"

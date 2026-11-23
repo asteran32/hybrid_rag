@@ -34,6 +34,9 @@ class Decisions:
     def plan(self, question):
         return self.initial
 
+    def repair(self, question, claims, passages):
+        return None
+
     def review(self, question, tasks, history, passages, can_retry):
         self.contexts.append(passages)
         decision = self.reviews.pop(0)

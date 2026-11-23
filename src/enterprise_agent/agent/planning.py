@@ -7,7 +7,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from enterprise_agent.agent.budget import Budget, RunStopped
 from enterprise_agent.agent.contracts import Complexity, ModelCall, SearchStep
 from enterprise_agent.generation import chat
-from enterprise_agent.generation.contracts import Generation
+from enterprise_agent.generation.contracts import (
+    DraftClaim,
+    Generation,
+    RepairGeneration,
+)
 
 if TYPE_CHECKING:
     from openai.types.chat import ChatCompletion
@@ -75,7 +79,7 @@ class OpenAIPlanner:
 
     def _call(
         self,
-        stage: Literal["plan", "review", "generate"],
+        stage: Literal["plan", "review", "generate", "repair"],
         payload: dict,
         output_limit: int,
     ) -> "ChatCompletion":
@@ -95,6 +99,7 @@ class OpenAIPlanner:
         if not key:
             raise chat.GenerationUnavailable("set OPENAI_API_KEY for agentic retrieval")
         self.budget.reserve(call, *rates)
+        self.budget.trace.last_stage = stage
         response = self.budget.wait_for(
             lambda: chat.request_completion(
                 settings.model,
@@ -163,3 +168,23 @@ class OpenAIPlanner:
         return chat.read_generation(
             response, "openai", self.budget.trace.settings.model
         )
+
+    def repair(
+        self, question: str, claims: dict[int, DraftClaim], passages: dict[str, str]
+    ) -> RepairGeneration | None:
+        # A denied optional reservation should leave previously supported claims intact.
+        call_count = len(self.budget.trace.model_calls)
+        try:
+            response = self._call(
+                "repair",
+                chat.repair_payload(question, claims, passages),
+                chat.MAX_OUTPUT_TOKENS,
+            )
+        except RunStopped as exc:
+            if (
+                exc.reason in {"cost_limit", "token_limit"}
+                and len(self.budget.trace.model_calls) == call_count
+            ):
+                return None
+            raise
+        return chat.read_repair(response, "openai", self.budget.trace.settings.model)

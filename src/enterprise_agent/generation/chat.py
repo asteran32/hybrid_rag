@@ -1,16 +1,25 @@
 import json
 import os
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 from urllib.parse import urlsplit
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from enterprise_agent.generation.contracts import (
     AnswerDraft,
+    DraftClaim,
     Generation,
     GenerationInfo,
+    GenerationIssue,
+    RepairDraft,
+    RepairGeneration,
 )
-from enterprise_agent.generation.prompt import PROMPT_VERSION, SYSTEM_PROMPT
+from enterprise_agent.generation.prompt import (
+    PROMPT_VERSION,
+    REPAIR_PROMPT,
+    REPAIR_VERSION,
+    SYSTEM_PROMPT,
+)
 
 if TYPE_CHECKING:
     from openai.types.chat import ChatCompletion
@@ -23,6 +32,16 @@ class GenerationUnavailable(RuntimeError):
 
 
 def generate(question: str, passages: dict[str, str]) -> Generation:
+    return read_generation(*_completion(answer_payload(question, passages)))
+
+
+def repair_claims(
+    question: str, claims: dict[int, DraftClaim], passages: dict[str, str]
+) -> RepairGeneration:
+    return read_repair(*_completion(repair_payload(question, claims, passages)))
+
+
+def _completion(payload: dict) -> tuple["ChatCompletion", str, str]:
     provider = os.getenv("ANSWER_PROVIDER") or "local"
     model = (os.getenv("ANSWER_MODEL") or "").strip()
     if provider == "local":
@@ -55,13 +74,13 @@ def generate(question: str, passages: dict[str, str]) -> Generation:
     )
     response = request_completion(
         model,
-        answer_payload(question, passages),
+        payload,
         base_url=base_url,
         api_key=api_key,
         limits=limits,
         timeout=90.0,
     )
-    return read_generation(response, provider, model)
+    return response, provider, model
 
 
 def structured_payload(name: str, system: str, data: dict, schema: dict) -> dict:
@@ -85,6 +104,28 @@ def answer_payload(question: str, passages: dict[str, str]) -> dict:
         SYSTEM_PROMPT,
         {"question": question, "passages": passages},
         schema,
+    )
+
+
+def repair_payload(
+    question: str, claims: dict[int, DraftClaim], passages: dict[str, str]
+) -> dict:
+    return structured_payload(
+        "repair_claims",
+        REPAIR_PROMPT,
+        {
+            "question": question,
+            "claims": [
+                {
+                    "parent": index,
+                    "text": claim.text,
+                    "labels": [r.root for r in claim.citations],
+                }
+                for index, claim in claims.items()
+            ],
+            "passages": passages,
+        },
+        RepairDraft.model_json_schema(),
     )
 
 
@@ -119,27 +160,44 @@ def request_completion(
 def read_generation(
     response: "ChatCompletion", provider: str, model: str
 ) -> Generation:
+    outcome, info = _read(response, provider, model, AnswerDraft, PROMPT_VERSION)
+    return Generation(outcome=outcome, info=info)
+
+
+def read_repair(
+    response: "ChatCompletion", provider: str, model: str
+) -> RepairGeneration:
+    outcome, info = _read(response, provider, model, RepairDraft, REPAIR_VERSION)
+    return RepairGeneration(outcome=outcome, info=info)
+
+
+T = TypeVar("T", bound=BaseModel)
+
+
+def _read(
+    response: "ChatCompletion", provider: str, model: str, schema: type[T], version: str
+) -> tuple[T | GenerationIssue, GenerationInfo]:
     info = GenerationInfo(
         provider=provider,
         model=response.model or model,
-        prompt_version=PROMPT_VERSION,
+        prompt_version=version,
         input_tokens=response.usage.prompt_tokens if response.usage else None,
         output_tokens=response.usage.completion_tokens if response.usage else None,
     )
     if not response.choices:
-        return Generation(outcome="invalid_model_output", info=info)
+        return "invalid_model_output", info
     choice = response.choices[0]
     if choice.message.refusal or choice.finish_reason == "content_filter":
-        return Generation(outcome="model_refusal", info=info)
+        return "model_refusal", info
     if (
         choice.finish_reason == "length"
         or (info.output_tokens or 0) > MAX_OUTPUT_TOKENS
     ):
-        return Generation(outcome="output_limit", info=info)
+        return "output_limit", info
     if choice.finish_reason != "stop" or not choice.message.content:
-        return Generation(outcome="invalid_model_output", info=info)
+        return "invalid_model_output", info
     try:
-        draft = AnswerDraft.model_validate_json(choice.message.content)
+        draft = schema.model_validate_json(choice.message.content)
     except ValidationError:
-        return Generation(outcome="invalid_model_output", info=info)
-    return Generation(outcome=draft, info=info)
+        return "invalid_model_output", info
+    return draft, info

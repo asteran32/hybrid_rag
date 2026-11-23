@@ -1,0 +1,218 @@
+from unittest.mock import Mock
+
+import pytest
+
+from enterprise_agent.generation.chat import GenerationUnavailable
+from enterprise_agent.generation.contracts import (
+    AnswerDraft,
+    DraftClaim,
+    Generation,
+    RepairDraft,
+    RepairGeneration,
+)
+from enterprise_agent.generation.recovery import VerificationAudit, recover_parts
+from enterprise_agent.generation.service import answer_from_passages
+from enterprise_agent.models import EvidenceChunk, SearchFilter
+from enterprise_agent.validation.citations import Passage
+from enterprise_agent.validation.entailment import Relation
+
+OWNER = "Ari owns nightly snapshots."
+COMPOUND = "Ari owns nightly snapshots and approves invoice payments."
+EXTRA = "Ari approves invoice payments."
+INFO = {"provider": "test", "model": "fixture", "prompt_version": "fixture"}
+
+
+def scenario(*, reads=None, repair_error=False):
+    texts = {"A": OWNER, "B": "The clinic is closed on Monday."}
+    passages = {}
+    for label, text in texts.items():
+        chunk = EvidenceChunk(
+            document_id=f"dsid_{label}",
+            chunk_id=label,
+            position=0,
+            start_offset=0,
+            end_offset=len(text),
+            content=text,
+            source_type="slack",
+            source_path=label,
+            title=None,
+        )
+        passages[label] = Passage(label, chunk, text, 0)
+    canonical = {k: p.chunk for k, p in passages.items()}
+    store = Mock()
+    store.load_evidence.side_effect = (
+        [canonical if valid else {} for valid in reads] if reads is not None else None
+    )
+    store.load_evidence.return_value = canonical
+    draft = Generation(
+        outcome={
+            "coverage": "complete",
+            "conflicts": [],
+            "claims": [
+                {"kind": "fact", "text": COMPOUND, "citations": ["A"]},
+                {"kind": "fact", "text": texts["B"], "citations": ["B"]},
+            ],
+        },
+        info=INFO,
+    )
+    supported = {
+        (COMPOUND, OWNER),
+        (COMPOUND, EXTRA),
+        (OWNER, OWNER),
+        (texts["B"], texts["B"]),
+    }
+
+    def classify(pairs):
+        return [Relation(0.99 if pair in supported else 0.01, 0.0) for pair in pairs]
+
+    def repair(question, parents, sources):
+        assert question == "Who is responsible?"
+        assert list(parents) == [0]
+        assert sources == {"A": OWNER}
+        if repair_error:
+            raise GenerationUnavailable("service unavailable")
+        return RepairGeneration(
+            outcome={
+                "parts": [
+                    {"parent": 0, "text": OWNER},
+                    {"parent": 0, "text": EXTRA},
+                    {"parent": 0, "text": "An unrelated fact."},
+                    {"parent": 7, "text": "An unknown parent."},
+                ]
+            },
+            info=INFO,
+        )
+
+    audit = VerificationAudit()
+    callback = Mock(side_effect=repair)
+    answer = answer_from_passages(
+        "Who is responsible?",
+        passages,
+        SearchFilter(),
+        store,
+        lambda *_: draft,
+        classify,
+        repair=callback,
+        audit=audit,
+    )
+    return answer, callback, audit
+
+
+def test_one_repair_preserves_accepted_claim_and_checks_both_parent_and_source():
+    result, callback, audit = scenario()
+    assert callback.call_count == 1 and result.status == "partial"
+    assert [c.text for c in result.claims] == ["The clinic is closed on Monday.", OWNER]
+    assert result.claims[-1].citations[0].quote == OWNER
+    assert result.repair_generation and audit.generation
+    assert [r.reason for r in audit.checks] == ["low_support", "supported"]
+    assert audit.parent_scores[2].entailment < 0.5
+    assert [r.reason for r in audit.repair_checks] == ["supported", "low_support"]
+
+
+@pytest.mark.parametrize(("reads", "calls"), [([False], 0), ([True, False], 1)])
+def test_changed_evidence_before_or_after_repair_fails_closed(reads, calls):
+    answer, callback, _ = scenario(reads=reads)
+    assert callback.call_count == calls
+    assert answer.status == "abstained" and answer.claims == []
+    assert answer.limitations == ["evidence_changed"]
+
+
+def test_optional_repair_transport_failure_preserves_independently_verified_claims():
+    answer, callback, audit = scenario(repair_error=True)
+    assert callback.call_count == 1 and answer.status == "partial"
+    assert [claim.text for claim in answer.claims] == [
+        "The clinic is closed on Monday."
+    ]
+    assert audit.repair_error == "GenerationUnavailable"
+
+
+def test_identical_proposal_can_be_verified_against_a_different_parent():
+    sources = ["The visitor signs in.", OWNER]
+    passages = {}
+    parents = {}
+    for i, text in enumerate(sources):
+        label = f"E{i + 1}.1"
+        chunk = EvidenceChunk(
+            document_id=f"dsid_{i}",
+            chunk_id=label,
+            position=i,
+            start_offset=0,
+            end_offset=len(text),
+            content=text,
+            source_type="slack",
+            source_path=label,
+            title=None,
+        )
+        passages[label] = Passage(label, chunk, text, 0)
+        parents[i] = DraftClaim(kind="fact", text=COMPOUND, citations=[label])
+    empty = AnswerDraft(coverage="complete", claims=[], conflicts=[])
+    proposals = RepairDraft(parts=[{"parent": i, "text": OWNER} for i in [0, 1, 1]])
+    audit = VerificationAudit()
+
+    def classify(pairs):
+        return [
+            Relation(0.99 if premise in (COMPOUND, OWNER) else 0.1, 0.0)
+            for premise, _ in pairs
+        ]
+
+    result = recover_parts(empty, proposals, parents, passages, classify, audit)
+    assert [(c.text, [ref.root for ref in c.citations]) for c in result.claims] == [
+        (OWNER, ["E2.1"])
+    ]
+    assert audit.proposal_indices == [0, 1]
+    assert [c.reason for c in audit.repair_checks] == ["low_support", "supported"]
+
+
+def test_reported_conflict_skips_the_optional_rewrite():
+    labels = ["E1.1", "E2.1"]
+    passages = {}
+    for label, text in zip(labels, [OWNER, EXTRA], strict=True):
+        chunk = EvidenceChunk(
+            document_id=f"dsid_{label[1]}",
+            chunk_id=label,
+            position=0,
+            start_offset=0,
+            end_offset=len(text),
+            content=text,
+            source_type="slack",
+            source_path=label,
+            title=None,
+        )
+        passages[label] = Passage(label, chunk, text, 0)
+    store = Mock()
+    store.load_evidence.return_value = {k: p.chunk for k, p in passages.items()}
+    draft = Generation(
+        info=INFO,
+        outcome={
+            "coverage": "partial",
+            "claims": [{"kind": "fact", "text": COMPOUND, "citations": [labels[0]]}],
+            "conflicts": [{"left": labels[0], "right": labels[1]}],
+        },
+    )
+    repair = Mock()
+    answer = answer_from_passages(
+        "Who is responsible?",
+        passages,
+        SearchFilter(),
+        store,
+        lambda *_: draft,
+        lambda pairs: [Relation(0.1, 0.1) for _ in pairs],
+        repair=repair,
+    )
+    assert answer.status == "abstained"
+    assert "unverified_conflict" in answer.limitations
+    repair.assert_not_called()
+
+
+def test_repair_cannot_introduce_a_new_number_even_if_nli_would_accept_it():
+    parent = DraftClaim(
+        kind="fact", text="The room has 10 seats and a desk.", citations=["A"]
+    )
+    proposals = RepairDraft(parts=[{"parent": 0, "text": "The room has 20 seats."}])
+    empty = AnswerDraft(coverage="complete", claims=[], conflicts=[])
+    classify = Mock(return_value=[Relation(0.99, 0)])
+    audit = VerificationAudit()
+    assert recover_parts(empty, proposals, {0: parent}, {}, classify, audit) == empty
+    assert (
+        audit.skipped_proposals == {0: "numeric_mismatch"} and not audit.repair_checks
+    )

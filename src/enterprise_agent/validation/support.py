@@ -56,7 +56,7 @@ def _numbers(text: str) -> set[Decimal]:
     }
 
 
-def _anchor_issue(
+def anchor_issue(
     statement: str, evidence: str
 ) -> Literal["numeric_mismatch", "acronym_mismatch"] | None:
     # NLI can overlook a changed number or an invented acronym in translated prose.
@@ -72,7 +72,7 @@ def _anchor_issue(
 
 
 def _anchors_match(statement: str, evidence: str) -> bool:
-    return _anchor_issue(statement, evidence) is None
+    return anchor_issue(statement, evidence) is None
 
 
 def _numeric_assertion(text: str) -> tuple[str, Decimal] | None:
@@ -128,7 +128,7 @@ def review_support(
             kept.append(claim)  # The citation validator records invalid references.
             continue
         joined = "\n".join(premises[label] for label in labels)
-        issue = _anchor_issue(claim.text, " ".join(quotes[label] for label in labels))
+        issue = anchor_issue(claim.text, " ".join(quotes[label] for label in labels))
         if issue:
             check.reason = issue
             issues.append("unsupported_claim")

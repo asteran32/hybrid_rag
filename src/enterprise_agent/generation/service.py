@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from typing import Protocol
 
+from enterprise_agent.generation.chat import GenerationUnavailable
 from enterprise_agent.generation.contracts import (
     AnswerRequest,
     Claim,
@@ -8,6 +9,12 @@ from enterprise_agent.generation.contracts import (
     Generation,
     GroundedAnswer,
     Limitation,
+    RepairDraft,
+)
+from enterprise_agent.generation.recovery import (
+    Repair,
+    VerificationAudit,
+    recover_parts,
 )
 from enterprise_agent.models import AnswerScope, EvidenceChunk, SearchFilter
 from enterprise_agent.retrieval.service import Retriever
@@ -124,6 +131,8 @@ def answer_question(
     store: EvidenceStore,
     generate: Generate,
     classify: Classifier,
+    repair: Repair | None = None,
+    audit: VerificationAudit | None = None,
 ) -> GroundedAnswer:
     filters = SearchFilter(
         source_type=request.source_type, metadata=request.metadata, scope=scope
@@ -132,7 +141,14 @@ def answer_question(
     stored = store.load_evidence([hit.chunk_id for hit in hits], filters)
     passages = select_passages(hits, stored, CONTEXT_CHARS)
     return answer_from_passages(
-        request.question, passages, filters, store, generate, classify
+        request.question,
+        passages,
+        filters,
+        store,
+        generate,
+        classify,
+        repair=repair,
+        audit=audit,
     )
 
 
@@ -143,21 +159,63 @@ def answer_from_passages(
     store: EvidenceStore,
     generate: Generate,
     classify: Classifier,
+    *,
+    repair: Repair | None = None,
+    audit: VerificationAudit | None = None,
 ) -> GroundedAnswer:
     if not passages:
         return GroundedAnswer(status="abstained", limitations=["insufficient_evidence"])
     texts = {label: p.text for label, p in passages.items()}
     generated = generate(question, texts)
+    if audit is None:
+        audit = VerificationAudit()
+    audit.generation = generated
+    chunk_ids = list(dict.fromkeys(p.chunk.chunk_id for p in passages.values()))
     issues = []
     if not isinstance(generated.outcome, str):
-        draft, issues = review_support(generated.outcome, passages, classify)
+        draft, issues = review_support(
+            generated.outcome, passages, classify, checks=audit.checks
+        )
+        parents = {
+            c.index: c.claim
+            for c in audit.checks
+            if c.reason in {"low_support", "numeric_mismatch", "acronym_mismatch"}
+        }
+        if (
+            repair is not None
+            and parents
+            and not generated.outcome.conflicts
+            and not draft.conflicts
+        ):
+            # Reauthorize before disclosing source text a second time.
+            current = store.load_evidence(chunk_ids, filters)
+            if any(current.get(p.chunk.chunk_id) != p.chunk for p in passages.values()):
+                return GroundedAnswer(
+                    status="abstained",
+                    limitations=["evidence_changed"],
+                    generation=generated.info,
+                )
+            cited = {
+                ref.root: texts[ref.root]
+                for claim in parents.values()
+                for ref in claim.citations
+            }
+            try:
+                audit.repair = repair(question, parents, cited)
+            except GenerationUnavailable as exc:
+                audit.repair_error = type(exc).__name__
+            if audit.repair and isinstance(audit.repair.outcome, RepairDraft):
+                draft = recover_parts(
+                    draft, audit.repair.outcome, parents, passages, classify, audit
+                )
         generated = generated.model_copy(update={"outcome": draft})
     # Use a fresh DB read after the model call, which may outlive an edit or deletion.
     current = (
-        store.load_evidence(
-            list(dict.fromkeys(p.chunk.chunk_id for p in passages.values())), filters
-        )
+        store.load_evidence(chunk_ids, filters)
         if not isinstance(generated.outcome, str)
         else {}
     )
-    return finalize(generated, passages, current, tuple(issues))
+    answer = finalize(generated, passages, current, tuple(issues))
+    if audit.repair:
+        answer.repair_generation = audit.repair.info
+    return answer

@@ -6,10 +6,11 @@ import pytest
 from enterprise_agent.generation import chat
 from enterprise_agent.generation.contracts import (
     AnswerDraft,
+    DraftClaim,
     Generation,
     GenerationInfo,
 )
-from enterprise_agent.generation.prompt import SYSTEM_PROMPT
+from enterprise_agent.generation.prompt import REPAIR_VERSION, SYSTEM_PROMPT
 from enterprise_agent.generation.service import finalize
 from enterprise_agent.models import EvidenceChunk
 from enterprise_agent.validation.citations import Passage
@@ -152,6 +153,41 @@ def test_draft_cannot_supply_its_own_document_location_or_quote():
             ],
             conflicts=[],
         )
+
+
+def test_repair_call_uses_server_assigned_parent_and_citation_labels(monkeypatch):
+    from types import SimpleNamespace
+
+    claim = DraftClaim(
+        kind="fact", text="Ari owns backups and billing.", citations=["E1.1"]
+    )
+
+    def completion(payload):
+        data = json.loads(payload["messages"][1]["content"])
+        assert data["claims"] == [{"parent": 2, "text": claim.text, "labels": ["E1.1"]}]
+        assert data["passages"] == {"E1.1": "Ari owns backups."}
+        schema = payload["response_format"]["json_schema"]
+        assert schema["strict"] and schema["name"] == "repair_claims"
+        assert set(schema["schema"]["$defs"]["ClaimPart"]["properties"]) == {
+            "parent",
+            "text",
+        }
+        message = SimpleNamespace(
+            refusal=None, content='{"parts":[{"parent":2,"text":"Ari owns backups."}]}'
+        )
+        response = SimpleNamespace(
+            model="fixture",
+            usage=None,
+            choices=[SimpleNamespace(message=message, finish_reason="stop")],
+        )
+        return response, "local", "fixture"
+
+    monkeypatch.setattr(chat, "_completion", completion)
+    response = chat.repair_claims(
+        "Who owns backups?", {2: claim}, {"E1.1": "Ari owns backups."}
+    )
+    assert response.outcome.parts[0].parent == 2
+    assert response.info.prompt_version == REPAIR_VERSION
 
 
 @pytest.mark.llm

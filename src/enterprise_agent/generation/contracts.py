@@ -79,6 +79,22 @@ class Generation(BaseModel):
     info: GenerationInfo
 
 
+class ClaimPart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    parent: int = Field(ge=0, lt=8)
+    text: str = Field(min_length=1)
+
+
+class RepairDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    parts: list[ClaimPart] = Field(max_length=8)
+
+
+class RepairGeneration(BaseModel):
+    outcome: RepairDraft | GenerationIssue
+    info: GenerationInfo
+
+
 class Claim(BaseModel):
     kind: ClaimKind
     text: str
@@ -96,6 +112,7 @@ class GroundedAnswer(BaseModel):
     conflicts: list[Conflict] = Field(default_factory=list)
     limitations: list[Limitation] = Field(default_factory=list)
     generation: GenerationInfo | None = None
+    repair_generation: GenerationInfo | None = None
 
     @computed_field
     @property

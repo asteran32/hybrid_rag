@@ -4,7 +4,7 @@ from psycopg import Connection
 from pydantic import ValidationError
 
 from enterprise_agent.agent.runtime import run_agent
-from enterprise_agent.generation.chat import generate
+from enterprise_agent.generation.chat import generate, repair_claims
 from enterprise_agent.generation.contracts import (
     AgenticAnswer,
     AnswerRequest,
@@ -51,4 +51,5 @@ def run_answer(db: Connection, request: AnswerRequest) -> GroundedAnswer:
         store=store,
         generate=generate,
         classify=classify_local,
+        repair=repair_claims,
     )

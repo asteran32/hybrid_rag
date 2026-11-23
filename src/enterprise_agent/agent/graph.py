@@ -223,6 +223,7 @@ def run_graph(
             store,
             planner.generate,
             classify_before_deadline,
+            repair=planner.repair,
         )
         if "evidence_changed" in answer.limitations:
             raise RunStopped("evidence_changed")
