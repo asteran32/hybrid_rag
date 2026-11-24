@@ -10,7 +10,7 @@ from enterprise_agent.embeddings import configured_embedder
 from enterprise_agent.generation import chat, facets
 from enterprise_agent.generation.contracts import AnswerRequest, GroundedAnswer
 from enterprise_agent.generation.recovery import VerificationAudit
-from enterprise_agent.generation.scope_review import scope_judge
+from enterprise_agent.generation.scope_review import compatibility_judge
 from enterprise_agent.generation.service import answer_from_passages
 from enterprise_agent.models import ChunkSettings, SearchFilter
 from enterprise_agent.retrieval.corpus import CorpusKeyword, CorpusRetriever
@@ -156,7 +156,7 @@ def answer_corpus(
             generator,
             classify_local,
             repair=chat.repair_claims,
-            judge_scope=scope_judge if enhanced and adjudicate else None,
+            judge_scope=compatibility_judge if enhanced and adjudicate else None,
             include_titles=enhanced and detailed,
             focused=focus,
             audit=audit,

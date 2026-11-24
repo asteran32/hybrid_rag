@@ -27,8 +27,8 @@ def source_lines(text: str) -> Iterator[tuple[int, int, int]]:
 
 def sections(text: str, source: str) -> Iterator[Section]:
     start, heading, breaks = 0, "", []
-    for left, content_end, right in source_lines(text):
-        line = text[left:content_end].strip()
+    for left, _, right in source_lines(text):
+        line = text[left:right].removesuffix(r"\n").strip()
         header = re.match(r"^#{1,6}\s+(.+)", line)
         if left > start and (header or left - start >= 4200):
             yield Section(start, left, heading, tuple(breaks))

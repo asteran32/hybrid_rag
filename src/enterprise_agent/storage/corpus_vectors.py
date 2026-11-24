@@ -143,7 +143,9 @@ class CorpusDense:
         if not status or not status["ready"]:
             raise ValueError("build the matching full-corpus vector profile first")
 
-    def candidates(self, query: np.ndarray, k: int, filters: SearchFilter, *, exact=False):
+    def candidates(
+        self, query: np.ndarray, k: int, filters: SearchFilter, *, exact=False
+    ):
         condition, args = self.store.restriction(filters)
         if condition == "FALSE":
             return []
@@ -155,11 +157,12 @@ class CorpusDense:
             ).format(sql.SQL(condition))
         )
         qry = sql.SQL(
-            "SELECT row_id,position,embedding <~> %s::bit({}) AS distance FROM {} {} ORDER BY distance LIMIT %s"
+            "SELECT row_id,position,embedding <~> %s::bit({}) AS distance FROM {} {} ORDER BY {} LIMIT %s"
         ).format(
             sql.Literal(self.provider.spec.dimensions),
             sql.Identifier(self.name),
             restriction,
+            sql.SQL("distance,row_id,position" if exact else "distance"),
         )
         with self.store.db.transaction():
             if exact:

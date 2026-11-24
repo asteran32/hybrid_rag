@@ -70,9 +70,13 @@ def classify_local(pairs: list[tuple[str, str]]) -> list[Relation]:
             "attention_mask": "attention_mask",
             "token_type_ids": "type_ids",
         }
-        results = []
-        for start in range(0, len(pairs), 8):
-            batch = tokenizer.encode_batch(pairs[start : start + 8])
+        indices = sorted(
+            range(len(pairs)), key=lambda i: len(pairs[i][0]) + len(pairs[i][1])
+        )
+        results = [Relation(0.0, 0.0)] * len(pairs)
+        for start in range(0, len(indices), 8):
+            group = indices[start : start + 8]
+            batch = tokenizer.encode_batch([pairs[i] for i in group])
             inputs = {
                 name: np.asarray(
                     [getattr(enc, fields[name]) for enc in batch], dtype=np.int64
@@ -82,13 +86,11 @@ def classify_local(pairs: list[tuple[str, str]]) -> list[Relation]:
             (logits,) = session.run(None, inputs)
             values = np.exp(logits - logits.max(axis=1, keepdims=True))
             probabilities = values / values.sum(axis=1, keepdims=True)
-            results.extend(
-                Relation(
+            for i, row in zip(group, probabilities, strict=True):
+                results[i] = Relation(
                     float(row[labels["entailment"]]),
                     float(row[labels["contradiction"]]),
                 )
-                for row in probabilities
-            )
         return results
     except Exception as exc:
         # The library boundary includes Hub errors and native ONNX exceptions.

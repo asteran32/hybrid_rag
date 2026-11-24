@@ -77,3 +77,28 @@ def test_real_verifier_keeps_conditional_duration_in_mixed_batches():
     ):
         scores = entailment.classify_local(neighbors + targets)[-3:]
         assert [s.entailment > 0.50 for s in scores] == [True, False, False]
+
+
+def test_variable_length_pairs_return_scores_in_original_order(monkeypatch):
+    class Tokenizer:
+        def encode_batch(self, pairs):
+            return [
+                SimpleNamespace(ids=[int(idx)], attention_mask=[1]) for _, idx in pairs
+            ]
+
+    class Session:
+        def get_inputs(self):
+            return [SimpleNamespace(name="input_ids")]
+
+        def run(self, outputs, inputs):
+            value = inputs["input_ids"][:, 0]
+            return [np.stack([value, value * 0, value * 0], axis=1)]
+
+    monkeypatch.setattr(
+        entailment,
+        "_load",
+        lambda: (Tokenizer(), Session(), {"entailment": 0, "contradiction": 1}),
+    )
+    pairs = [("long " * 100, "1"), ("tiny", "3"), ("medium sized", "2")]
+    probabilities = [s.entailment for s in entailment.classify_local(pairs)]
+    assert probabilities[0] < probabilities[2] < probabilities[1]

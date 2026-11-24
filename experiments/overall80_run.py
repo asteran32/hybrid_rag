@@ -74,6 +74,8 @@ def run(arm, split, workers=1):
         "submission": "cited-with-counterevidence" if enhanced else "initial-top10",
         "passages": "linked-v1" if enhanced else "top-three-v1",
     }
+    if enhanced:
+        policy["verifier"] = "counterexample-compatibility-v2"
     dest = OUT / arm
     dest.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
