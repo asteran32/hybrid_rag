@@ -1,0 +1,176 @@
+"""Apply the official Onyx document correction and scoring to a frozen set of submissions."""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from pathlib import Path
+from unittest.mock import patch
+
+from overall80_development import BENCH, HERE, OUT, read
+
+from enterprise_agent.evaluation.runner import write_report
+
+JUDGE = "gpt-5.4-2026-03-05"
+ABSTENTION = "Insufficient evidence to answer."
+
+
+def digest(obj) -> str:
+    return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()
+
+
+@contextmanager
+def locked(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix(".lock").open("a") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        yield
+
+
+def score(arm: str, ids: list[str], workers: int, drafts: bool) -> None:
+    import openai
+
+    os.environ.update(
+        LLM_PROVIDER="openai",
+        LLM_MODEL_NAME=JUDGE,
+        LLM_API_KEY=os.environ["OPENAI_API_KEY"],
+    )
+    sys.path.insert(0, str(BENCH))
+    os.chdir(BENCH)
+    from src.scripts.answer_evaluation.metrics_based_eval import (
+        compute_stats_for_group,
+        process_question_docs,
+        score_answer,
+    )
+    from src.utils.eval_utils import strip_answer_citations
+
+    upstream = {
+        r["question_id"]: r
+        for r in map(json.loads, (BENCH / "questions.jsonl").read_text().splitlines())
+    }
+    names = read(BENCH / "generated_data/uuid_index.json")
+    old = HERE / "results/document-passages30"
+    old_results = (
+        {r["question_id"]: r for r in read(old / "reranked-scores.json")["questions"]}
+        if (old / "reranked-scores.json").exists()
+        else {}
+    )
+    before = openai.Stream.__iter__
+
+    def record_usage(stream):
+        for event in before(stream):
+            if event.type == "response.completed":
+                resp = event.response
+                write_report(
+                    OUT / "usage-judge" / f"{resp.id}.json",
+                    {
+                        "model": resp.model,
+                        "effort": resp.reasoning.effort,
+                        "usage": resp.usage.model_dump(),
+                    },
+                )
+            yield event
+
+    def one(qid):
+        case = read(OUT / arm / f"{qid}.json")
+        original = upstream[qid]
+        ids = case["document_ids"]
+        text = case["response"]["answer"]
+        if drafts:
+            draft = case["audit"]["generation"]["outcome"]
+            text = (
+                "\n".join(c["text"] for c in draft["claims"])
+                if isinstance(draft, dict)
+                else None
+            )
+        sub = {"question_id": qid, "document_ids": ids, "answer": text or ABSTENTION}
+        cached_ref = (
+            OUT
+            / "judge-references"
+            / (digest([JUDGE, "medium", original, ids]) + ".json")
+        )
+        with locked(cached_ref):
+            if cached_ref.exists():
+                effective = read(cached_ref)
+            else:
+                effective = original
+                previous = old / "references" / f"{qid}.json"
+                prior = read(previous) if previous.exists() else {}
+                if ids == prior.get("document_ids"):
+                    effective = prior["question"]
+                elif (
+                    ids
+                    and original.get("expected_doc_ids")
+                    and set(ids) != set(original["expected_doc_ids"])
+                ):
+                    status, changed = process_question_docs(sub, {qid: original}, names)
+                    if "[WARN]" in status:
+                        raise RuntimeError(f"incomplete official correction for {qid}")
+                    effective = changed or original
+                write_report(cached_ref, effective)
+        path = (
+            OUT
+            / "judge-answers"
+            / (digest([JUDGE, "medium", original, effective, sub]) + ".json")
+        )
+        with locked(path):
+            if path.exists():
+                return read(path)
+            previous = old / "reranked" / f"{qid}.json"
+            prior = read(previous) if previous.exists() else {}
+            reference = old / "references" / f"{qid}.json"
+            if (
+                qid in old_results
+                and ids == prior.get("document_ids")
+                and sub["answer"] == (prior["response"]["answer"] or ABSTENTION)
+                and reference.exists()
+                and read(reference)["question"] == effective
+            ):
+                result = old_results[qid]
+            else:
+                result = score_answer(
+                    {**sub, "answer": strip_answer_citations(sub["answer"])},
+                    effective,
+                    original,
+                )
+                if not result["correctness_reasoning"]:
+                    raise RuntimeError(f"incomplete official score for {qid}")
+            write_report(path, result)
+            return result
+
+    with (
+        patch.object(openai.Stream, "__iter__", record_usage),
+        ThreadPoolExecutor(max_workers=workers) as pool,
+    ):
+        results = list(pool.map(one, ids))
+    tag = arm + ("-draft" if drafts else "")
+    report = {
+        "judge": JUDGE,
+        "effort": "medium",
+        "summary": compute_stats_for_group(results),
+        "questions": results,
+    }
+    write_report(OUT / f"{tag}-{len(ids)}-scores.json", report)
+    print(tag, report["summary"], flush=True)
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("arm")
+    p.add_argument("--ids", type=Path)
+    p.add_argument("--workers", type=int, default=3)
+    p.add_argument("--draft", action="store_true")
+    args = p.parse_args()
+    ids = (
+        read(args.ids)
+        if args.ids
+        else [
+            q["question_id"]
+            for q in read(HERE / "phase4-openai-pilot30-summary.json")["questions"]
+        ]
+    )
+    score(args.arm, ids, args.workers, args.draft)
