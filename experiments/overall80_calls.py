@@ -30,19 +30,23 @@ def cached_chat(directory: Path, *, allow_new=True):
     from openai.types.chat import ChatCompletion
 
     send = chat.request_completion
-    directory.mkdir(parents=True, exist_ok=True)
+    if allow_new:
+        directory.mkdir(parents=True, exist_ok=True)
 
     def invoke(model, payload, **options):
         # Preserve passage order, which affects the serialized model input.
         encoded = json.dumps([model, payload, options["limits"], options["base_url"]])
         key = hashlib.sha256(encoded.encode()).hexdigest()
         saved = directory / f"{key}.json"
+        if not allow_new:
+            # Reports are atomically replaced; replay needs only read access to the cache.
+            if saved.is_file():
+                return ChatCompletion.model_validate_json(saved.read_bytes())
+            raise ModelResponseMissing(key)
         with saved.with_suffix(".lock").open("a") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
             if saved.exists():
                 return ChatCompletion.model_validate_json(saved.read_bytes())
-            if not allow_new:
-                raise ModelResponseMissing(key)
             for attempt in range(5):
                 try:
                     response = send(model, payload, **options)
