@@ -1,4 +1,4 @@
-"""Score each verifier configuration with Onyx using shared document judgments."""
+"""Score paired hybrid answers with Onyx using shared document judgments."""
 
 import argparse
 import hashlib
@@ -179,7 +179,9 @@ def score_arm(out: Path, arm: str, prior: Path) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("arm", choices=["freeze", "fp32_only", "candidate"])
+    parser.add_argument(
+        "arm", choices=["freeze", "fp32_only", "candidate", "prefix", "reranked"]
+    )
     parser.add_argument(
         "--output", type=Path, default=HERE / "results/verifier-paired30"
     )
