@@ -1,12 +1,15 @@
 import math
 import os
 import re
-from typing import Protocol, Self
+from pathlib import Path
+from typing import Literal, Protocol, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 DEFAULT_MODEL = "minishlab/potion-base-8M"
 DEFAULT_REVISION = "bf8b056651a2c21b8d2565580b8569da283cab23"
+BGE_MODEL = "Xenova/bge-m3"
+BGE_REVISION = "4de13258303883538bd53b696b452bf8099f0858"
 
 
 class ModelSpec(BaseModel):
@@ -15,6 +18,23 @@ class ModelSpec(BaseModel):
     model: str = Field(min_length=1)
     dimensions: int = Field(gt=0, le=16000)
     revision: str | None = None
+    passage_input: Literal["body", "title_body"] = "body"
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler) -> dict:
+        data = handler(self)
+        if self.passage_input == "body":
+            data.pop(
+                "passage_input", None
+            )  # Existing body-only indexes keep their keys.
+        return data
+
+    def passage(self, title: str | None, content: str) -> str:
+        return (
+            f"{title}\n{content}"
+            if self.passage_input == "title_body" and title
+            else content
+        )
 
     @property
     def key(self) -> str:
@@ -22,6 +42,14 @@ class ModelSpec(BaseModel):
 
     @model_validator(mode="after")
     def check_configuration(self) -> Self:
+        if self.provider == "bge" and (self.model, self.revision, self.dimensions) != (
+            BGE_MODEL,
+            BGE_REVISION,
+            1024,
+        ):
+            raise ValueError(
+                "the BGE adapter uses the pinned 1024-dimensional BGE-M3 ONNX graph"
+            )
         if self.provider == "model2vec" and not re.fullmatch(
             "[a-f0-9]{40}", self.revision or ""
         ):
@@ -79,8 +107,11 @@ class LocalEmbeddings:
                 f"model has {self.model.dim} dimensions; configured {spec.dimensions}"
             )
 
+    def embed_array(self, texts: list[str]):
+        return self.model.encode(texts, use_multiprocessing=False)
+
     def embed(self, texts: list[str]) -> list[list[float]]:
-        return self.model.encode(texts, use_multiprocessing=False).tolist()
+        return self.embed_array(texts).tolist()
 
 
 class OpenAIEmbeddings:
@@ -128,10 +159,93 @@ class OpenAIEmbeddings:
         ], usage.prompt_tokens if usage else None
 
 
+class BGEEmbeddings:
+    def __init__(self, spec: ModelSpec):
+        import onnxruntime as ort
+        from huggingface_hub import snapshot_download
+        from tokenizers import Tokenizer
+
+        files = ["tokenizer.json", "onnx/sentence_transformers_int8.onnx"]
+        local = os.getenv("BGE_MODEL_DIR")
+        root = (
+            Path(local)
+            if local
+            else Path(
+                snapshot_download(
+                    spec.model, revision=spec.revision, allow_patterns=files
+                )
+            )
+        )
+        graph = root / Path(files[1]).name if local else root / files[1]
+        if local:
+            from hashlib import file_digest
+
+            for path, expected in (
+                (
+                    graph,
+                    "e5b42096865cef734247dd8c7a44e35d305b70ba0c3736758065e1cad50f6453",
+                ),
+                (
+                    root / files[0],
+                    "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790",
+                ),
+            ):
+                with path.open("rb") as f:
+                    if file_digest(f, "sha256").hexdigest() != expected:
+                        raise ValueError("BGE weights differ from the pinned revision")
+        self.spec = spec
+        self.tokenizer = Tokenizer.from_file(str(root / files[0]))
+        self.tokenizer.enable_truncation(max_length=512)
+        self.tokenizer.enable_padding(
+            pad_id=self.tokenizer.token_to_id("<pad>"), pad_token="<pad>"
+        )
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 2
+        options.enable_cpu_mem_arena = False
+        options.enable_mem_pattern = False
+        self.session = ort.InferenceSession(
+            str(graph), options, providers=["CPUExecutionProvider"]
+        )
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        import numpy as np
+
+        result = []
+        for start in range(0, len(texts), 6):
+            encoded = self.tokenizer.encode_batch(texts[start : start + 6])
+            inputs = {
+                "input_ids": np.asarray([e.ids for e in encoded], dtype=np.int64),
+                "attention_mask": np.asarray(
+                    [e.attention_mask for e in encoded], dtype=np.int64
+                ),
+            }
+            output = self.session.run(None, inputs)[0]
+            if output.ndim == 3:
+                output = output[:, 0, :]
+            result.extend(
+                (
+                    output
+                    / np.maximum(np.linalg.norm(output, axis=1, keepdims=True), 1e-12)
+                ).tolist()
+            )
+        return result
+
+
 def configured_embedder() -> Embedder:
     name = os.getenv("EMBEDDING_PROVIDER", "model2vec")
-    if name not in {"openai", "model2vec"}:
+    if name not in {"openai", "model2vec", "bge"}:
         raise ValueError(f"unknown embedding provider: {name}")
+    passage_input = os.getenv("EMBEDDING_INPUT") or "body"
+    if name == "bge":
+        return BGEEmbeddings(
+            ModelSpec(
+                provider=name,
+                model=BGE_MODEL,
+                revision=BGE_REVISION,
+                dimensions=1024,
+                passage_input=passage_input,
+            )
+        )
     local = name == "model2vec"
     model = os.getenv("EMBEDDING_MODEL") or (
         DEFAULT_MODEL if local else "text-embedding-3-small"
@@ -144,5 +258,6 @@ def configured_embedder() -> Embedder:
         model=model,
         revision=revision,
         dimensions=int(os.getenv("EMBEDDING_DIMENSIONS") or (256 if local else 1536)),
+        passage_input=passage_input,
     )
     return LocalEmbeddings(spec) if local else OpenAIEmbeddings(spec)

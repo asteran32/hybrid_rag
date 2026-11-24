@@ -6,7 +6,7 @@ import pytest
 from enterprise_agent.ingestion.chunking import chunk_document
 from enterprise_agent.ingestion.loader import LoadError, load_documents
 from enterprise_agent.ingestion.normalize import normalize
-from enterprise_agent.models import ChunkSettings
+from enterprise_agent.models import ChunkSettings, Document
 
 
 def test_normalize_labeled_content_and_metadata():
@@ -136,3 +136,34 @@ def test_meeting_summary_without_title_remains_body():
         "fireflies/call.json",
     )
     assert doc.title is None and doc.content == "Topics discussed"
+
+
+def test_structure_chunks_preserve_headings_rows_turns_and_literal_source_offsets():
+    from enterprise_agent.ingestion.structure import sections
+
+    text = "# Rollout\nAlex: A rollout begins.\nLee: Confirm the owner.\n# Budget\n| Tier | Cost |\n| Pro | 35 |\n"
+    for raw in (text, text.replace("\n", r"\n")):
+        parents = list(sections(raw, "slack"))
+        assert [p.heading for p in parents] == ["Rollout", "Budget"]
+        doc = Document(
+            document_id="dsid_turns",
+            source_path="slack/turns",
+            source_type="slack",
+            content=raw,
+        )
+        chunks = chunk_document(
+            doc, ChunkSettings(size=36, overlap=6, strategy="structure")
+        )
+        assert all(
+            raw[c.start_offset : c.end_offset] == c.content and len(c.content) <= 36
+            for c in chunks
+        )
+        assert all(
+            any(p.start <= c.start_offset < c.end_offset <= p.end for p in parents)
+            for c in chunks
+        )
+        assert all(
+            any(c.start_offset <= i < c.end_offset for c in chunks)
+            for i, ch in enumerate(raw)
+            if not ch.isspace()
+        )

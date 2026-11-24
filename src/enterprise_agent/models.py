@@ -1,4 +1,4 @@
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import (
     BaseModel,
@@ -24,6 +24,7 @@ class Document(BaseModel):
 class ChunkSettings(BaseModel):
     size: PositiveInt = 1200
     overlap: int = Field(default=160, ge=0)
+    strategy: Literal["fixed", "structure"] = "fixed"
 
     @model_validator(mode="after")
     def check_overlap(self) -> Self:

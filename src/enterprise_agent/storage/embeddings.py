@@ -20,16 +20,18 @@ def index_embeddings(
             )
             rows = db.execute(
                 """
-                SELECT c.chunk_id, c.content FROM chunks c
+                SELECT c.chunk_id, c.content, d.title FROM chunks c JOIN documents d USING(document_id)
                 WHERE c.chunk_id > %s AND NOT EXISTS (
                     SELECT 1 FROM chunk_embeddings e WHERE e.chunk_id=c.chunk_id AND e.model_key=%s)
-                ORDER BY c.chunk_id LIMIT %s FOR UPDATE OF c SKIP LOCKED
+                ORDER BY c.chunk_id LIMIT %s FOR UPDATE OF d,c SKIP LOCKED
             """,
                 (after, spec.key, min(batch_size, max_chunks - written)),
             ).fetchall()
             if not rows:
                 break
-            vectors = checked_vectors(provider, [row["content"] for row in rows])
+            vectors = checked_vectors(
+                provider, [spec.passage(row["title"], row["content"]) for row in rows]
+            )
             with db.cursor() as cursor:
                 cursor.executemany(
                     """

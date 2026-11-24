@@ -65,3 +65,25 @@ def test_invalid_record_does_not_undo_valid_batch_members(db, documents):
         db.execute("SELECT document_id FROM documents").fetchone()["document_id"]
         == "dsid_two"
     )
+
+
+def test_title_change_refreshes_only_title_aware_vectors(db, documents, embedder):
+    from enterprise_agent.storage.embeddings import index_embeddings
+
+    doc = documents[0]
+
+    def update(record):
+        ingest(db, [record], ChunkSettings(), limit=1, batch_size=1)
+
+    update(doc)
+    body = embedder.spec
+    assert index_embeddings(db, embedder, max_chunks=5, batch_size=2) == 1
+    embedder.spec = body.model_copy(update={"passage_input": "title_body"})
+    assert index_embeddings(db, embedder, max_chunks=5, batch_size=2) == 1
+    assert embedder.calls[-1] == [doc.title + "\n" + doc.content]
+    update(doc.model_copy(update={"title": "Revised"}))
+    assert index_embeddings(db, embedder, max_chunks=5, batch_size=2) == 1
+    assert embedder.calls[-1] == ["Revised\n" + doc.content]
+    assert "passage_input" not in body.key
+    embedder.spec = body
+    assert index_embeddings(db, embedder, max_chunks=5, batch_size=2) == 0

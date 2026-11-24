@@ -1,5 +1,6 @@
 from hashlib import sha256
 
+from enterprise_agent.ingestion.structure import child_ranges, sections
 from enterprise_agent.models import ChunkSettings, Document, DocumentChunk
 
 
@@ -8,8 +9,18 @@ def chunk_document(document: Document, settings: ChunkSettings) -> list[Document
     if not text.strip():
         return []
     chunks = []
-    for start in range(0, len(text), settings.size - settings.overlap):
-        end = min(start + settings.size, len(text))
+    if settings.strategy == "structure":
+        spans = (
+            span
+            for section in sections(text, document.source_type)
+            for span in child_ranges(section, text, settings.size, settings.overlap)
+        )
+    else:
+        spans = (
+            (s, min(s + settings.size, len(text)))
+            for s in range(0, len(text), settings.size - settings.overlap)
+        )
+    for start, end in spans:
         content = text[start:end]
         if content.strip():
             digest = sha256(content.encode()).hexdigest()

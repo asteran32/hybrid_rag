@@ -16,7 +16,11 @@ def save_document(
 ) -> Literal["written", "unchanged", "conflict"]:
     """Called inside the batch transaction. Parent row locks serialize same-ID writers."""
     encoded = json.dumps(
-        [document.model_dump(), settings.model_dump(), "char-v1"],
+        [
+            document.model_dump(),
+            settings.model_dump(exclude={"strategy"}),
+            "char-v1" if settings.strategy == "fixed" else "structure-v1",
+        ],
         sort_keys=True,
         ensure_ascii=False,
         allow_nan=False,
@@ -56,6 +60,12 @@ def save_document(
             if existing["source_path"] == document.source_path
             else "conflict"
         )
+    # Title-aware vectors can be stale even when the content-derived chunk ID survives.
+    db.execute(
+        """DELETE FROM chunk_embeddings e USING chunks c WHERE e.chunk_id=c.chunk_id
+           AND c.document_id=%s AND strpos(e.model_key, '"passage_input":"title_body"')>0""",
+        (document.document_id,),
+    )
     db.execute(
         "DELETE FROM chunks WHERE document_id=%s AND NOT (chunk_id=ANY(%s::text[]))",
         (document.document_id, [c.chunk_id for c in chunks]),
