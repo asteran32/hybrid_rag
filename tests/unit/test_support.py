@@ -9,6 +9,51 @@ from enterprise_agent.validation.support import review_support
 YES, NO, UNKNOWN = Relation(0.99, 0.0), Relation(0.01, 0.96), Relation(0.1, 0.1)
 
 
+@pytest.mark.parametrize(
+    ("claim", "source", "issue"),
+    [
+        ("Cache uses 4 GB.", "Cache uses ~4GB.", None),
+        ("Cache uses 4 gigabytes.", "Cache uses 4 GB.", None),
+        ("Elapsed time was 50 ms.", "Elapsed time was 50 milliseconds.", None),
+        ("Rate is 4 GB/s.", "Rate is 4GB/s.", None),
+        ("Rate is 4 Gb/s.", "Rate is 4Gbps.", None),
+        ("Retention is 30 days.", "Policy applies after 30d.", None),
+        ("Elapsed time is 0.5 seconds.", "Elapsed time is .5s.", None),
+        (
+            "Wait up to 15 minutes, escalate after 30 minutes.",
+            "Often under 5 minutes, sometimes up to 15.” And then a “If longer than 30, contact support.”",
+            None,
+        ),
+        (
+            "Wait up to 15 minutes.",
+            "Wait 5 minutes, sometimes up to 15 seconds.",
+            "numeric_mismatch",
+        ),
+        (
+            "Wait up to 15 minutes.",
+            "Wait 5 minutes. The worker count is sometimes up to 15.",
+            "numeric_mismatch",
+        ),
+        (
+            "Wait up to 15 minutes.",
+            "Wait 5 minutes.\nIf longer than 15, report it.",
+            "numeric_mismatch",
+        ),
+        ("Size is 4GB.", "Size is 4MB; another process uses 8GB.", "numeric_mismatch"),
+        ("Size is 4Gb.", "Size is 4GB.", "numeric_mismatch"),
+        ("Size is 4GiB.", "Size is 4GB.", "numeric_mismatch"),
+        ("Size is 8GB.", "Size is 4GB.", "numeric_mismatch"),
+        ("Rate is 4GB/s.", "Size is 4GB.", "numeric_mismatch"),
+        ("Latency is 50 seconds.", "Latency is 50ms.", "numeric_mismatch"),
+        ("GPU uses 4 GB.", "Cache uses 4GB.", "acronym_mismatch"),
+    ],
+)
+def test_quantity_anchors_bind_value_to_unit(claim, source, issue):
+    from enterprise_agent.validation.support import anchor_issue
+
+    assert anchor_issue(claim, source, verify_units=True) == issue
+
+
 def review(texts, claims, scores, conflicts=(), *, checks=None):
     passages = {}
     for label, text in texts.items():

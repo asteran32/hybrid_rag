@@ -22,6 +22,107 @@ EXTRA = "Ari approves invoice payments."
 INFO = {"provider": "test", "model": "fixture", "prompt_version": "fixture"}
 
 
+def test_preserve_facts_recovers_only_the_cited_quantitative_paragraph():
+    quote = "A single 8192-token sequence uses about 4GB of cache at batch 1."
+    raw = quote + "\n\nA separate record concerns network costs."
+    parent = "A single 8192-token sequence uses about 4 GB of GPU cache at batch 1."
+    chunk = EvidenceChunk(
+        document_id="dsid_cache",
+        chunk_id="C",
+        position=0,
+        start_offset=0,
+        end_offset=len(raw),
+        content=raw,
+        source_type="slack",
+        source_path="cache",
+        title=None,
+    )
+    passages = {"C": Passage("C", chunk, raw, 0)}
+    store = Mock()
+    store.load_evidence.return_value = {"C": chunk}
+
+    def answer(text, *, changed=False):
+        if changed:
+            store.load_evidence.return_value = {}
+        generated = Generation(
+            outcome=AnswerDraft(
+                coverage="complete",
+                claims=[DraftClaim(kind="fact", text=text, citations=["C"])],
+                conflicts=[],
+            ),
+            info=INFO,
+        )
+        audit = VerificationAudit()
+        result = answer_from_passages(
+            "What is the estimated cache size?",
+            passages,
+            SearchFilter(),
+            store,
+            lambda *_: generated,
+            lambda pairs: [
+                Relation(float(claim in premise), 0) for premise, claim in pairs
+            ],
+            preserve_facts=True,
+            audit=audit,
+        )
+        return result, audit
+
+    out, audit = answer(parent)
+    assert [c.text for c in out.claims] == [quote]
+    assert (
+        out.status == "partial"
+        and out.claims[0].citations[0].document_id == "dsid_cache"
+    )
+    assert (
+        audit.locally_recovered == [0] and audit.checks[0].reason == "acronym_mismatch"
+    )
+    assert not answer(parent.replace("4 GB", "8 GB"))[0].claims
+    assert not answer(parent.replace("4 GB", "4 MB"))[0].claims
+    assert answer(parent, changed=True)[0].limitations == ["evidence_changed"]
+
+
+def test_independent_verified_sentence_survives_unsupported_companion():
+    quote = "The limit is 4GB."
+    extra = "Background exports use 8GB."
+    raw = "The limit is 4GB. Consult the service owner."
+    chunk = EvidenceChunk(
+        document_id="dsid_limit",
+        chunk_id="C",
+        position=0,
+        start_offset=0,
+        end_offset=len(raw),
+        content=raw,
+        source_type="slack",
+        source_path="limit",
+        title=None,
+    )
+    passages = {"C": Passage("C", chunk, raw, 0)}
+    store = Mock()
+    store.load_evidence.return_value = {"C": chunk}
+
+    def verify(parent):
+        draft = Generation(
+            outcome={
+                "coverage": "complete",
+                "claims": [{"kind": "fact", "text": parent, "citations": ["C"]}],
+                "conflicts": [],
+            },
+            info=INFO,
+        )
+        return answer_from_passages(
+            "What is the limit?",
+            passages,
+            SearchFilter(),
+            store,
+            lambda *_: draft,
+            lambda pairs: [Relation(float(claim == quote), 0) for _, claim in pairs],
+            preserve_facts=True,
+        )
+
+    assert [c.text for c in verify(quote + " " + extra).claims] == [quote]
+    assert not verify(quote + " Only if background exports use 8GB.").claims
+
+
 def scenario(*, reads=None, repair_error=False):
     texts = {"A": OWNER, "B": "The clinic is closed on Monday."}
     passages = {}

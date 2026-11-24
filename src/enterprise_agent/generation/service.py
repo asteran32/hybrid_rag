@@ -16,6 +16,7 @@ from enterprise_agent.generation.contracts import (
 from enterprise_agent.generation.recovery import (
     Repair,
     VerificationAudit,
+    recover_cited_facts,
     recover_parts,
 )
 from enterprise_agent.models import AnswerScope, EvidenceChunk, SearchFilter
@@ -165,6 +166,7 @@ def answer_question(
         classify,
         repair=repair,
         audit=audit,
+        preserve_facts=request.preserve_facts,
     )
 
 
@@ -181,6 +183,7 @@ def answer_from_passages(
     include_titles: bool = False,
     focused: dict[str, list[str]] | None = None,
     audit: VerificationAudit | None = None,
+    preserve_facts: bool = False,
 ) -> GroundedAnswer:
     if not passages:
         return GroundedAnswer(status="abstained", limitations=["insufficient_evidence"])
@@ -208,6 +211,7 @@ def answer_from_passages(
             checks=audit.checks,
             title_anchors=include_titles,
             focused=focused,
+            verify_units=preserve_facts,
         )
         if judge_scope and draft.conflicts:
             pairs = scope_review.candidates(
@@ -238,6 +242,16 @@ def answer_from_passages(
             if c.reason in {"low_support", "numeric_mismatch", "acronym_mismatch"}
         }
         if (
+            preserve_facts
+            and parents
+            and not generated.outcome.conflicts
+            and not draft.conflicts
+        ):
+            draft = recover_cited_facts(draft, parents, passages, classify, audit)
+            parents = {
+                i: c for i, c in parents.items() if i not in audit.locally_recovered
+            }
+        if (
             repair is not None
             and parents
             and not generated.outcome.conflicts
@@ -262,7 +276,13 @@ def answer_from_passages(
                 audit.repair_error = type(exc).__name__
             if audit.repair and isinstance(audit.repair.outcome, RepairDraft):
                 draft = recover_parts(
-                    draft, audit.repair.outcome, parents, passages, classify, audit
+                    draft,
+                    audit.repair.outcome,
+                    parents,
+                    passages,
+                    classify,
+                    audit,
+                    verify_units=preserve_facts,
                 )
         if judge_scope and not generated.outcome.conflicts:
             independent = frozenset(

@@ -83,6 +83,11 @@ def parser() -> argparse.ArgumentParser:
         "answer", help="generate an answer with verified source citations"
     )
     answer.add_argument(
+        "--preserve-facts",
+        action="store_true",
+        help="verify number-unit pairs and recover independently supported facts from rejected claims",
+    )
+    answer.add_argument(
         "--reread",
         action="store_true",
         help="look for missing durations, decision conditions and table values in the opened documents",
@@ -295,6 +300,7 @@ def read_query(args: argparse.Namespace, schema: type[Query]) -> Query:
                 "document_depth": args.document_depth,
                 "context_chars": args.context_chars,
                 "reread": args.reread,
+                "preserve_facts": args.preserve_facts,
             }
             if schema is AnswerRequest
             else {}

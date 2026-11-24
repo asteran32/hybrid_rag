@@ -58,6 +58,7 @@ class AnswerRequest(SearchRequest):
     context_chars: int = Field(default=12000, ge=1, le=12000)
     top_k: int = Field(default=5, ge=1, le=20)
     reread: bool = False
+    preserve_facts: bool = False
 
     @model_validator(mode="after")
     def check_reread_method(self):

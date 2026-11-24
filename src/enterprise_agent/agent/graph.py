@@ -224,6 +224,7 @@ def run_graph(
             planner.generate,
             classify_before_deadline,
             repair=planner.repair,
+            preserve_facts=getattr(request, "preserve_facts", False),
         )
         if "evidence_changed" in answer.limitations:
             raise RunStopped("evidence_changed")

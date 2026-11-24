@@ -171,6 +171,7 @@ def answer_corpus(
             include_titles=enhanced and detailed,
             focused=focus,
             audit=audit,
+            preserve_facts=request.preserve_facts,
         )
     except EvidenceChangedDuringRanking:
         response = GroundedAnswer(status="abstained", limitations=["evidence_changed"])

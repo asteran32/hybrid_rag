@@ -13,6 +13,7 @@ from enterprise_agent.generation.contracts import (
 )
 from enterprise_agent.validation.citations import Passage
 from enterprise_agent.validation.entailment import Classifier, Relation
+from enterprise_agent.validation.quantities import measurements
 
 # Accept support only when it outweighs the other two NLI classes combined.
 ENTAILMENT = 0.50
@@ -57,9 +58,14 @@ def _numbers(text: str) -> set[Decimal]:
 
 
 def anchor_issue(
-    statement: str, evidence: str
+    statement: str, evidence: str, *, verify_units: bool = False
 ) -> Literal["numeric_mismatch", "acronym_mismatch"] | None:
     # NLI can overlook a changed number or an invented acronym in translated prose.
+    if verify_units:
+        required, statement = measurements(statement)
+        observed, evidence = measurements(evidence)
+        if not required <= observed:
+            return "numeric_mismatch"
     acronyms = re.findall(
         r"\b[A-Z][A-Z0-9]{1,}\b", normalize("NFKC", statement), re.ASCII
     )
@@ -71,8 +77,11 @@ def anchor_issue(
     return None
 
 
-def _numeric_assertion(text: str) -> tuple[str, Decimal] | None:
+def _numeric_assertion(
+    text: str, *, verify_units: bool = False
+) -> tuple[str, Decimal] | None:
     # Require identical wording, units and qualifiers around an explicit numeric value.
+    quantities, text = measurements(text) if verify_units else (set(), text)
     normalized = " ".join(_numeric_text(text).casefold().split())
     matches = list(
         re.finditer(
@@ -83,9 +92,11 @@ def _numeric_assertion(text: str) -> tuple[str, Decimal] | None:
     if len(matches) != 1:
         return None
     match = matches[0]
-    return normalized[: match.start(1)] + "#" + normalized[match.end(1) :], Decimal(
-        match[1]
-    )
+    value = Decimal(match[1])
+    key = normalized[: match.start(1)] + "#" + normalized[match.end(1) :]
+    # Byte and bit symbols differ only in case in the source.
+    units = sorted(unit for number, unit in quantities if number == value)
+    return key + "|".join(units), value
 
 
 def numeric_conflict(first: str, second: str) -> bool:
@@ -101,6 +112,7 @@ def review_support(
     checks: list[ClaimCheck] | None = None,
     title_anchors: bool = False,
     focused: dict[str, list[str]] | None = None,
+    verify_units: bool = False,
 ) -> tuple[AnswerDraft, list[Limitation]]:
     """Check entailment of cited evidence and search the same context for counterevidence."""
     quotes = {key: passage.text for key, passage in passages.items()}
@@ -108,15 +120,19 @@ def review_support(
         key: f"{p.chunk.title}. {p.text}" if p.chunk.title else p.text
         for key, p in passages.items()
     }
-    assertions = {key: _numeric_assertion(quote) for key, quote in quotes.items()}
+    assertions = {
+        key: _numeric_assertion(quote, verify_units=verify_units)
+        for key, quote in quotes.items()
+    }
 
     def anchors(statement, labels):
-        body = " ".join(quotes[k] for k in labels)
-        reason = anchor_issue(statement, body)
+        body = "\n".join(quotes[k] for k in labels)
+        reason = anchor_issue(statement, body, verify_units=verify_units)
         if title_anchors and reason == "acronym_mismatch":
             return anchor_issue(
                 statement,
-                body + " " + " ".join(passages[k].chunk.title or "" for k in labels),
+                body + "\n" + "\n".join(passages[k].chunk.title or "" for k in labels),
+                verify_units=verify_units,
             )
         return reason
 
