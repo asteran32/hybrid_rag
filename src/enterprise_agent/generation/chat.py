@@ -35,7 +35,7 @@ def generate(question: str, passages: dict[str, str]) -> Generation:
     return read_generation(*_completion(answer_payload(question, passages)))
 
 
-def generate_detailed(question: str, passages: dict[str, str]) -> Generation:
+def detailed_payload(question: str, passages: dict[str, str]) -> dict:
     payload = answer_payload(question, passages)
     payload["messages"][0]["content"] += """
 First identify all requested entities, conditions, dates, numbers with their units,
@@ -47,7 +47,15 @@ and later state and their dates. Use short, independently verifiable claims and 
 source terminology. Cite all necessary passages, grouping a list only when the source lists
 the items together. The title identifies the record; cite a passage containing the fact.
 Do not fill missing facets with guesses. Do not include this internal checklist."""
-    outcome, info = _read(*_completion(payload), AnswerDraft, "grounded-facets-v1")
+    return payload
+
+
+def generate_detailed(question: str, passages: dict[str, str]) -> Generation:
+    outcome, info = _read(
+        *_completion(detailed_payload(question, passages)),
+        AnswerDraft,
+        "grounded-facets-v1",
+    )
     return Generation(outcome=outcome, info=info)
 
 

@@ -206,3 +206,69 @@ def test_scope_review_requires_two_verbatim_scopes_and_preserves_real_disputes()
         "B": passage("B", "The fee is $13.", "Fee"),
     }
     assert not candidates(review, draft, p, checks)
+
+
+def test_title_can_identify_acronym_but_cannot_supply_a_missing_quantity():
+    source = "Set export retention to 90 days."
+    chunk = EvidenceChunk(
+        chunk_id="A",
+        document_id="dsid_a",
+        position=0,
+        start_offset=0,
+        end_offset=len(source),
+        source_type="jira",
+        source_path="jira/a",
+        title="GPU quota 25",
+        content=source,
+    )
+    passages = {"A": Passage("A", chunk, source, 0)}
+    draft = AnswerDraft(
+        coverage="complete",
+        claims=[
+            fact("GPU export retention is 90 days.", "A"),
+            fact("GPU export retention is 25 days.", "A"),
+        ],
+        conflicts=[],
+    )
+    check = []
+    result, _ = review_support(
+        draft,
+        passages,
+        lambda pairs: [YES for _ in pairs],
+        checks=check,
+        title_anchors=True,
+    )
+    assert [c.text for c in result.claims] == ["GPU export retention is 90 days."]
+    assert [c.reason for c in check] == ["supported", "numeric_mismatch"]
+
+
+def test_mapped_quote_preserves_sentence_negation_during_verification():
+    source = (
+        "Usage is stable. It is false that the vault is open. The control is active."
+    )
+    chunk = EvidenceChunk(
+        chunk_id="A",
+        document_id="dsid_a",
+        position=0,
+        start_offset=0,
+        end_offset=len(source),
+        source_type="jira",
+        source_path="jira/a",
+        title="Vault",
+        content=source,
+    )
+    passages = {"A": Passage("A", chunk, source, 0)}
+    draft = AnswerDraft(
+        coverage="complete", claims=[fact("The vault is open.", "A")], conflicts=[]
+    )
+    pairs_seen = []
+
+    def classifier(pairs):
+        pairs_seen.extend(pairs)
+        return [YES if p == "the vault is open" else UNKNOWN for p, _ in pairs]
+
+    result, _ = review_support(
+        draft, passages, classifier, focused={"A": ["the vault is open"]}
+    )
+    assert not result.claims
+    assert any("It is false that the vault is open." in p for p, _ in pairs_seen)

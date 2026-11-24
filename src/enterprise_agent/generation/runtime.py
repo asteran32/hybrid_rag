@@ -37,7 +37,7 @@ def run_answer(db: Connection, request: AnswerRequest) -> GroundedAnswer:
         )
     if not scope.allows_source(request.source_type):
         return GroundedAnswer(status="abstained", limitations=["insufficient_evidence"])
-    if request.method in {"corpus-keyword", "corpus-hybrid", "linked"}:
+    if request.method in {"corpus-keyword", "corpus-hybrid", "linked", "linked-mapped"}:
         from enterprise_agent.generation.corpus import answer_corpus, configured_corpus
 
         filters = SearchFilter(

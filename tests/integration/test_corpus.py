@@ -115,3 +115,50 @@ def test_dense_snapshot_and_authorized_source_recheck(db, tmp_path, embedder):
     path.write_text(path.read_text().replace("50 dollars", "99 dollars"))
     with pytest.raises(EvidenceChangedDuringRanking):
         store.load_evidence(list(chunks), scope)
+
+
+def test_record_keys_and_source_links_are_scoped_and_unambiguous(db, tmp_path):
+    from enterprise_agent.models import AnswerScope, ChunkSettings, SearchFilter
+    from enterprise_agent.retrieval.linked import resolve_reference
+    from enterprise_agent.storage.corpus_links import build_links, references
+    from enterprise_agent.storage.corpus_search import CorpusStore
+
+    root = tmp_path / "generated_data"
+    docs = {}
+    for s, name, ref in (
+        ("jira", "a", "INC-27"),
+        ("jira", "b", "INC-29"),
+        ("linear", "c", "INC-29"),
+    ):
+        did = "dsid_" + name
+        docs[did] = s + "/" + name + ".json"
+        path = root / "sources" / docs[did]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(
+                {
+                    "dataset_doc_uuid": did,
+                    "title": "Restore backups",
+                    "key": ref,
+                    "body": "A restore needs two copies.",
+                    "dataset_noise_document": True,
+                }
+            )
+        )
+    (root / "uuid_index.json").write_text(json.dumps(docs))
+    build_corpus(db, tmp_path)
+    assert build_links(db, tmp_path)["ready"]
+    store = CorpusStore(db, tmp_path, ChunkSettings())
+    filters = SearchFilter(scope=AnswerScope(source_types=("jira", "linear")))
+    assert resolve_reference(store, "INC-27", filters) == "dsid_a"
+    assert resolve_reference(store, "INC-29", filters) is None
+    assert (
+        resolve_reference(store, "INC-27", SearchFilter(source_type="linear")) is None
+    )
+    assert (
+        resolve_reference(store, "INC-29", SearchFilter(source_type="linear"))
+        == "dsid_c"
+    )
+    assert "INC-27" in list(references("see the case", {"linked_jira": ["INC-27"]}))
+    denied = filters.model_copy(update={"metadata": {"dataset_noise_document": True}})
+    assert not store.lexical("restore", 20, denied)

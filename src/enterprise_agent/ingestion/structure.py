@@ -4,7 +4,6 @@ import re
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterator
 from dataclasses import dataclass
-from itertools import pairwise
 
 
 @dataclass(frozen=True)
@@ -15,16 +14,21 @@ class Section:
     breaks: tuple[int, ...]
 
 
-def sections(text: str, source: str) -> Iterator[Section]:
-    if not text:
-        return
-    # Several prose exports escaped every newline. Preserve the original byte-for-byte quote.
+def source_lines(text: str) -> Iterator[tuple[int, int, int]]:
+    """Yield original start, content end and next-line start offsets."""
     escaped = "\n" not in text and text.count(r"\n") >= 2 and "```" not in text
-    newline = r"\\n|\n" if escaped else r"\n"
-    lines = [0, *(m.end() for m in re.finditer(newline, text)), len(text)]
+    start = 0
+    for match in re.finditer(r"\\n" if escaped else r"\n", text):
+        yield start, match.start(), match.end()
+        start = match.end()
+    if start < len(text):
+        yield start, len(text), len(text)
+
+
+def sections(text: str, source: str) -> Iterator[Section]:
     start, heading, breaks = 0, "", []
-    for left, right in pairwise(lines):
-        line = text[left:right].removesuffix(r"\n").strip()
+    for left, content_end, right in source_lines(text):
+        line = text[left:content_end].strip()
         header = re.match(r"^#{1,6}\s+(.+)", line)
         if left > start and (header or left - start >= 4200):
             yield Section(start, left, heading, tuple(breaks))

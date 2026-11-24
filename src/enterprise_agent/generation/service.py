@@ -56,6 +56,7 @@ def finalize(
     passages: dict[str, Passage],
     current: dict[str, EvidenceChunk],
     review_issues: tuple[Limitation, ...] = (),
+    independent: frozenset[str] = frozenset(),
 ) -> GroundedAnswer:
     draft = generated.outcome
     if isinstance(draft, str):
@@ -103,7 +104,7 @@ def finalize(
                 for ref in refs
                 if ref is not None
             }
-            if any(
+            if item.text not in independent and any(
                 _overlap(ref, side) for ref in citations.values() for side in disputed
             ):
                 continue
@@ -177,6 +178,7 @@ def answer_from_passages(
     repair: Repair | None = None,
     judge_scope: scope_review.Judge | None = None,
     include_titles: bool = False,
+    focused: dict[str, list[str]] | None = None,
     audit: VerificationAudit | None = None,
 ) -> GroundedAnswer:
     if not passages:
@@ -196,9 +198,15 @@ def answer_from_passages(
     audit.generation = generated
     chunk_ids = list(dict.fromkeys(p.chunk.chunk_id for p in passages.values()))
     issues = []
+    independent = frozenset()
     if not isinstance(generated.outcome, str):
         draft, issues = review_support(
-            generated.outcome, passages, classify, checks=audit.checks
+            generated.outcome,
+            passages,
+            classify,
+            checks=audit.checks,
+            title_anchors=include_titles,
+            focused=focused,
         )
         if judge_scope and draft.conflicts:
             pairs = scope_review.candidates(
@@ -254,6 +262,12 @@ def answer_from_passages(
                 draft = recover_parts(
                     draft, audit.repair.outcome, parents, passages, classify, audit
                 )
+        if judge_scope and not generated.outcome.conflicts:
+            independent = frozenset(
+                c.claim.text
+                for c in audit.checks
+                if c.reason == "supported" and not c.counterevidence
+            )
         generated = generated.model_copy(update={"outcome": draft})
     # Use a fresh DB read after the model call, which may outlive an edit or deletion.
     current = (
@@ -261,7 +275,7 @@ def answer_from_passages(
         if not isinstance(generated.outcome, str)
         else {}
     )
-    answer = finalize(generated, passages, current, tuple(issues))
+    answer = finalize(generated, passages, current, tuple(issues), independent)
     if audit.repair:
         answer.repair_generation = audit.repair.info
     return answer

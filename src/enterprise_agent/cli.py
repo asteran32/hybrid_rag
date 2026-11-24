@@ -46,6 +46,11 @@ def parser() -> argparse.ArgumentParser:
         help="index a complete benchmark checkout by title and body with BM25",
     )
     corpus.add_argument("--input", type=Path, required=True)
+    keys = commands.add_parser(
+        "build-corpus-links",
+        help="index explicit issue, thread and document identifiers",
+    )
+    keys.add_argument("--input", type=Path, required=True)
     dense_corpus = commands.add_parser(
         "build-corpus-vectors",
         help="embed every source child and build its Hamming HNSW index",
@@ -89,6 +94,7 @@ def parser() -> argparse.ArgumentParser:
                 "corpus-keyword",
                 "corpus-hybrid",
                 "linked",
+                "linked-mapped",
             ),
             default=method,
         )
@@ -202,7 +208,7 @@ def search(db: psycopg.Connection, args: argparse.Namespace) -> None:
     filters = SearchFilter(
         source_type=args.source_type, metadata=json.loads(args.metadata)
     )
-    if args.method in {"corpus-keyword", "corpus-hybrid", "linked"}:
+    if args.method in {"corpus-keyword", "corpus-hybrid", "linked", "linked-mapped"}:
         from enterprise_agent.generation.corpus import configured_corpus
         from enterprise_agent.retrieval.corpus import CorpusKeyword, CorpusRetriever
 
@@ -217,7 +223,16 @@ def search(db: psycopg.Connection, args: argparse.Namespace) -> None:
                 store, dense, candidates=args.candidates, constant=args.rrf_constant
             )
         )
-        hits = retriever.search(args.query, args.top_k, filters)
+        if args.method in {"linked", "linked-mapped"}:
+            from enterprise_agent.retrieval.linked import rerank_documents
+
+            initial = retriever.search(
+                args.query, max(args.candidates, args.top_k), filters
+            )
+            ranked, _ = rerank_documents(args.query, initial, store, filters)
+            hits = ranked[: args.top_k]
+        else:
+            hits = retriever.search(args.query, args.top_k, filters)
         print(json.dumps([h.model_dump() for h in hits], ensure_ascii=False, indent=2))
         return
     retriever = build_retriever(
@@ -257,6 +272,10 @@ def main() -> int:
                 from enterprise_agent.storage.corpus import build_corpus
 
                 print(json.dumps(build_corpus(db, args.input), indent=2))
+            elif args.command == "build-corpus-links":
+                from enterprise_agent.storage.corpus_links import build_links
+
+                print(json.dumps(build_links(db, args.input), indent=2))
             elif args.command == "build-corpus-vectors":
                 from enterprise_agent.storage.corpus_vectors import build_vectors
 

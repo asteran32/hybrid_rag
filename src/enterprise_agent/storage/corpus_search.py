@@ -32,6 +32,19 @@ class CorpusStore:
             count=state["size"],
         )
 
+    def key_index_ready(self) -> bool:
+        if (
+            self.db.execute(
+                "SELECT to_regclass('corpus_key_build') AS name"
+            ).fetchone()["name"]
+            is None
+        ):
+            return False
+        row = self.db.execute(
+            "SELECT ready FROM corpus_key_build WHERE manifest=%s", [self.manifest]
+        ).fetchone()
+        return bool(row and row["ready"])
+
     def restriction(self, filters: SearchFilter) -> tuple[str, list]:
         parts, args = [], []
         if filters.scope:
@@ -67,6 +80,7 @@ class CorpusStore:
             raise EvidenceChangedDuringRanking from exc
         if doc.source_type != row["source_type"] or digest != bytes(row["sha256"]):
             raise EvidenceChangedDuringRanking
+        doc.metadata.pop("dataset_noise_document", None)
         if (
             filters.metadata
             and not self.db.execute(

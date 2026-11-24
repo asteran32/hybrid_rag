@@ -283,3 +283,24 @@ def test_linked_context_reads_neighbor_and_exact_reference_once():
         p.chunk.content[p.chunk_offset : p.chunk_offset + len(p.text)] == p.text
         for p in result.passages.values()
     )
+
+
+def test_table_column_labels_share_the_original_source_coordinates():
+    from enterprise_agent.retrieval.linked import table_headers
+    from enterprise_agent.retrieval.passages import _sections
+
+    for sep in ("\n", r"\n"):
+        text = sep.join(
+            [
+                "# Fees",
+                "| Product | Price |",
+                "| --- | --- |",
+                "| Pro | 35 |",
+                "",
+                "Unrelated | prose",
+            ]
+        )
+        section = next(_sections(chunks("fees", text, size=43, overlap=5)))
+        [(start, end, header)] = list(table_headers(section))
+        assert text[start:end].startswith("| Pro | 35 |")
+        assert section.text[header.start : header.end] == "| Product | Price |"

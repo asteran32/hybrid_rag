@@ -319,3 +319,34 @@ def test_hosted_adapter_reports_provider_failure_once_without_echoing_response(
     with pytest.raises(chat.GenerationUnavailable, match="status=429") as error:
         chat.generate("q", {"E1": "a"})
     assert len(calls) == 1 and "sensitive" not in str(error.value)
+
+
+def test_evidence_map_discards_unseen_labels_and_changed_numbers():
+    from enterprise_agent.generation.facets import FactMap, verified
+    from enterprise_agent.models import EvidenceChunk
+    from enterprise_agent.validation.citations import Passage
+
+    text = "Set retention to 90 days for export logs."
+    c = EvidenceChunk(
+        chunk_id="c",
+        document_id="dsid_a",
+        position=0,
+        start_offset=0,
+        end_offset=len(text),
+        source_type="jira",
+        source_path="jira/a",
+        title="Export",
+        content=text,
+    )
+    records = {"E1.1": Passage("E1.1", c, text, 0)}
+    mapping = FactMap(
+        facts=[
+            {"aspect": "retention", "label": k, "quote": q}
+            for k, q in [("E1.1", "90 days"), ("E1.1", "900 days"), ("E0.0", "90 days")]
+        ],
+        missing=["rollout date"],
+    )
+    result = verified(mapping, records)
+    assert [f.quote for f in result.facts] == ["90 days"] and result.missing == [
+        "rollout date"
+    ]

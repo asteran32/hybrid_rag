@@ -42,6 +42,7 @@ class SearchRequest(BaseModel):
         "corpus-keyword",
         "corpus-hybrid",
         "linked",
+        "linked-mapped",
     ] = "hybrid"
     top_k: int = Field(default=10, ge=1, le=500)
     source_type: str | None = None

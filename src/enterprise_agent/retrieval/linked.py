@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable
 from math import log1p
 
-from enterprise_agent.ingestion.structure import sections
+from enterprise_agent.ingestion.structure import sections, source_lines
 from enterprise_agent.models import EvidenceChunk, SearchFilter, SearchHit
 from enterprise_agent.retrieval.passages import (
     DocumentEvidenceStore,
@@ -13,15 +13,13 @@ from enterprise_agent.retrieval.passages import (
     RankedContext,
     _pack,
     _sections,
+    _Window,
     _windows,
 )
 from enterprise_agent.retrieval.reranking import ScorePassages, score_passages
 from enterprise_agent.storage.corpus import terms
+from enterprise_agent.storage.corpus_links import key, references
 from enterprise_agent.storage.corpus_search import CorpusStore
-
-REFERENCE = re.compile(
-    r"\bdsid_[A-Za-z0-9_-]+|https?://[^\s<>()\]\\]+|\b[A-Z][A-Z0-9]{1,9}-\d+\b"
-)
 
 
 def resolve_reference(
@@ -29,6 +27,13 @@ def resolve_reference(
 ) -> str | None:
     if ref.startswith("dsid_"):
         rows = store.rows("document_id", [ref], filters)
+    elif store.key_index_ready():
+        matches = store.db.execute(
+            "SELECT row_id FROM corpus_keys WHERE ref=%s", [key(ref)]
+        ).fetchall()
+        rows = store.rows("row_id", [r["row_id"] for r in matches], filters)
+        permitted = [r["document_id"] for r in rows if store.document(r, filters)]
+        return permitted[0] if len(permitted) == 1 else None
     else:
         rows = store.rows(
             "row_id", [n for n, _ in store.lexical(ref, 8, filters)], filters
@@ -66,6 +71,22 @@ def resolve_reference(
     return matches[0] if len(matches) == 1 else None
 
 
+def table_headers(section):
+    """Map Markdown data rows to a verbatim column header in the same table."""
+    previous = None
+    header = None
+    for start, end, after in source_lines(section.text):
+        line = section.text[start:end]
+        if "|" not in line:
+            header = previous = None
+            continue
+        if previous and re.fullmatch(r"[|:\s-]+", line) and "-" in line:
+            header = _Window(section, *previous)
+        elif header:
+            yield section.origin + start, section.origin + after, header
+        previous = (start, end)
+
+
 def select_linked_passages(
     question: str,
     hits: list[SearchHit],
@@ -89,15 +110,17 @@ def select_linked_passages(
     ):
         raise EvidenceChangedDuringRanking
     query_terms = set(terms(question))
+    link_queries = 0
     if follow and leaders:
         refs = []
         for did in leaders[:3]:
-            for ref in REFERENCE.findall(seeds[did].content):
+            for ref in references(seeds[did].content, seeds[did].metadata):
                 ref = ref.rstrip(".,:;")
                 if ref != did and ref not in refs:
                     refs.append(ref)
         refs.sort(key=lambda ref: ref not in question)
         for ref in refs[: max(0, min(link_limit, 2))]:
+            link_queries += 1
             did = follow(ref, filters)
             if did and did not in leaders:
                 linked = store.load_document_evidence([did], filters)
@@ -108,10 +131,13 @@ def select_linked_passages(
     for c in docs.values():
         by_doc[c.document_id].append(c)
     per_doc = {}
+    table_rows = defaultdict(list)
     for did in leaders:
         # Evaluate source-aligned windows around seeds within the same structural parent.
         options = []
         for continuous in _sections(by_doc[did]):
+            if "|" in continuous.text:
+                table_rows[did].extend(table_headers(continuous))
             parents = sections(continuous.text, continuous.chunks[0].source_type)
             for parent in parents:
                 children = [
@@ -191,13 +217,20 @@ def select_linked_passages(
         if found - covered:
             ordered.append(w)
             covered.update(found)
-    passages = _pack(ordered + [item[0] for _, item in ranked], char_budget)
+    with_headers = []
+    for w in ordered + [item[0] for _, item in ranked]:
+        start, end = w.section.origin + w.start, w.section.origin + w.end
+        did = w.section.chunks[0].document_id
+        headers = [h for a, b, h in table_rows[did] if start < b and a < end]
+        with_headers.extend(headers[:1])
+        with_headers.append(w)
+    passages = _pack(with_headers, char_budget)
     current = store.load_evidence(
         list({p.chunk.chunk_id for p in passages.values()}), filters
     )
     if any(current.get(p.chunk.chunk_id) != p.chunk for p in passages.values()):
         raise EvidenceChangedDuringRanking
-    return RankedContext(passages, leaders, len(candidates))
+    return RankedContext(passages, leaders, len(candidates), link_queries)
 
 
 def hinted_source(question: str, filters: SearchFilter) -> str | None:
@@ -259,14 +292,86 @@ def rerank_documents(
     relevance = score(question, samples)
     order = sorted(range(len(candidates)), key=lambda i: -relevance[i])
     semantic = {i: rank for rank, i in enumerate(order, 1)}
-    ranked = sorted(
-        range(len(candidates)),
-        key=lambda i: (
-            -(
-                1 / (15 + i + 1)
-                + 1.5 / (15 + semantic[i])
-                + (0.025 if source and candidates[i].source_type == source else 0)
-            )
-        ),
+
+    def fused(i):
+        return (
+            1 / (15 + i + 1)
+            + 1.5 / (15 + semantic[i])
+            + (0.025 if source and candidates[i].source_type == source else 0)
+        )
+
+    ranked = sorted(range(len(candidates)), key=lambda i: -fused(i))
+    return [
+        candidates[i].model_copy(
+            update={
+                "rank": r,
+                "score": fused(i),
+                "component_ranks": {
+                    **candidates[i].component_ranks,
+                    "candidate": i + 1,
+                    "cross_encoder": semantic[i],
+                },
+            }
+        )
+        for r, i in enumerate(ranked, 1)
+    ], int(bool(source))
+
+
+def add_missing_context(
+    question, mapping, initial, store, filters, budget, *, score=score_passages
+):
+    """Spend one remaining lookup on missing facets, retaining the original leading evidence."""
+    allowed = set(terms(question))
+    for fact in mapping.facts:
+        allowed.update(terms(fact.quote))
+    pieces = []
+    for facet in mapping.missing:
+        pieces.extend(t for t in terms(facet) if t in allowed)
+    if not pieces:
+        return initial, 0
+    import re
+
+    from enterprise_agent.retrieval.corpus import CorpusKeyword
+    from enterprise_agent.validation.citations import Passage
+
+    entities = re.findall(r"\b(?:[A-Z][\w-]*\s+){0,2}[A-Z][\w-]*\b", question)
+    query = " ".join(dict.fromkeys(pieces + entities))
+    hits = CorpusKeyword(store).search(query, 8, filters)
+    extra = select_linked_passages(
+        question, hits, store, filters, min(3000, budget // 4), depth=3, score=score
     )
-    return [candidates[i] for i in ranked], int(bool(source))
+
+    def interval(p):
+        left = p.chunk.start_offset + p.chunk_offset
+        return p.chunk.document_id, left, left + len(p.text)
+
+    previous = [interval(p) for p in initial.passages.values()]
+    additions = []
+    for p in extra.passages.values():
+        doc, left, right = interval(p)
+        if not any(doc == d and left < b and a < right for d, a, b in previous):
+            additions.append(p)
+    if not additions:
+        return initial, 1
+    reserve = sum(len(p.text) for p in additions)
+    selected = {}
+    used = 0
+    for label, p in initial.passages.items():
+        if used + len(p.text) <= budget - reserve:
+            selected[label] = p
+            used += len(p.text)
+    number = max(
+        (int(label.split(".")[0][1:]) for label in initial.passages), default=0
+    )
+    for i, p in enumerate(additions, 1):
+        label = f"E{number + i}.1"
+        selected[label] = Passage(label, p.chunk, p.text, p.chunk_offset)
+    expanded = list(
+        dict.fromkeys(initial.expanded_document_ids + extra.expanded_document_ids)
+    )
+    return RankedContext(
+        selected,
+        expanded,
+        initial.candidate_windows + extra.candidate_windows,
+        initial.link_queries,
+    ), 1

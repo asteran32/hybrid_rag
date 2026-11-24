@@ -71,10 +71,6 @@ def anchor_issue(
     return None
 
 
-def _anchors_match(statement: str, evidence: str) -> bool:
-    return anchor_issue(statement, evidence) is None
-
-
 def _numeric_assertion(text: str) -> tuple[str, Decimal] | None:
     # Require identical wording, units and qualifiers around an explicit numeric value.
     normalized = " ".join(_numeric_text(text).casefold().split())
@@ -103,6 +99,8 @@ def review_support(
     classify: Classifier,
     *,
     checks: list[ClaimCheck] | None = None,
+    title_anchors: bool = False,
+    focused: dict[str, list[str]] | None = None,
 ) -> tuple[AnswerDraft, list[Limitation]]:
     """Check entailment of cited evidence and search the same context for counterevidence."""
     quotes = {key: passage.text for key, passage in passages.items()}
@@ -111,6 +109,38 @@ def review_support(
         for key, p in passages.items()
     }
     assertions = {key: _numeric_assertion(quote) for key, quote in quotes.items()}
+
+    def anchors(statement, labels):
+        body = " ".join(quotes[k] for k in labels)
+        reason = anchor_issue(statement, body)
+        if title_anchors and reason == "acronym_mismatch":
+            return anchor_issue(
+                statement,
+                body + " " + " ".join(passages[k].chunk.title or "" for k in labels),
+            )
+        return reason
+
+    # Restore the entire source sentence around a copied quote to retain negation and conditions.
+    focused_premises = {}
+    for label, fragments in (focused or {}).items():
+        if label not in passages:
+            continue
+        source = quotes[label]
+        boundaries = [
+            0,
+            *(m.end() for m in re.finditer(r"(?<=[.!?])\s+|\n+", source)),
+            len(source),
+        ]
+        for fragment in fragments:
+            at = source.find(fragment)
+            if len(fragment.strip()) < 8 or at < 0:
+                continue
+            left = max(b for b in boundaries if b <= at)
+            right = min(b for b in boundaries if b >= at + len(fragment))
+            sentence = source[left:right].strip()
+            if sentence and sentence != source:
+                premise = f"{passages[label].chunk.title or ''}. {sentence}"
+                focused_premises.setdefault(label, []).append(premise)
 
     def conflicting_values(first: str, second: str) -> bool:
         a, b = assertions[first], assertions[second]
@@ -133,13 +163,17 @@ def review_support(
             kept.append(claim)  # The citation validator records invalid references.
             continue
         joined = "\n".join(premises[label] for label in labels)
-        issue = anchor_issue(claim.text, " ".join(quotes[label] for label in labels))
+        issue = anchors(claim.text, labels)
         if issue:
             check.reason = issue
             issues.append("unsupported_claim")
             continue
         candidates.append((check, labels, joined))
         pairs.update(((text, claim.text), None) for text in premises.values())
+        for label in labels:
+            pairs.update(
+                ((p, claim.text), None) for p in focused_premises.get(label, ())
+            )
         if len(labels) > 1:
             pairs[joined, claim.text] = None
     for pair in draft.conflicts:
@@ -174,8 +208,17 @@ def review_support(
         support = [
             label
             for label in labels
-            if _anchors_match(claim.text, quotes[label])
-            and scores[premises[label], claim.text].entailment > ENTAILMENT
+            if not anchors(claim.text, [label])
+            and (
+                scores[premises[label], claim.text].entailment > ENTAILMENT
+                or (
+                    scores[premises[label], claim.text].contradiction < CONTRADICTION
+                    and any(
+                        scores[p, claim.text].entailment > ENTAILMENT
+                        for p in focused_premises.get(label, ())
+                    )
+                )
+            )
         ]
         if (
             not support

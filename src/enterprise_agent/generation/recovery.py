@@ -31,6 +31,8 @@ class VerificationAudit(BaseModel):
     repair_error: str | None = None
     scope_generation: GenerationInfo | None = None
     resolved_pairs: list[int] = Field(default_factory=list)
+    map_generation: GenerationInfo | None = None
+    evidence_map: dict | None = None
     parent_scores: dict[int, Relation] = Field(default_factory=dict)
     skipped_proposals: dict[int, str] = Field(default_factory=dict)
     # Maps a second-pass check's index back to the model's original proposal.
