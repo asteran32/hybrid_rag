@@ -169,7 +169,7 @@ def review_support(
             issues.append("unsupported_claim")
             continue
         candidates.append((check, labels, joined))
-        pairs.update(((text, claim.text), None) for text in premises.values())
+        pairs.update(((premises[label], claim.text), None) for label in labels)
         for label in labels:
             pairs.update(
                 ((p, claim.text), None) for p in focused_premises.get(label, ())
@@ -197,7 +197,7 @@ def review_support(
             uncertain.update([pair.left.root, pair.right.root])
             issues.append("unverified_conflict")
 
-    seen = {frozenset((pair.left.root, pair.right.root)) for pair in conflicts}
+    pending = []
     for check, labels, joined in candidates:
         claim = check.claim
         check.cited_scores = {
@@ -249,6 +249,23 @@ def review_support(
                 }
             )
         )
+        pending.append(check)
+
+    # Only supported claims can be submitted or acquire counterevidence. Keep every
+    # other passage eligible, and reuse pairs already scored for a cited passage.
+    additional = list(
+        dict.fromkeys(
+            (text, check.claim.text)
+            for check in pending
+            for label, text in premises.items()
+            if label not in check.support and (text, check.claim.text) not in scores
+        )
+    )
+    if additional:
+        scores.update(zip(additional, classify(additional), strict=True))
+    seen = {frozenset((pair.left.root, pair.right.root)) for pair in conflicts}
+    for check in pending:
+        claim, support = check.claim, check.support
         for label, text in premises.items():
             if label in support:
                 continue

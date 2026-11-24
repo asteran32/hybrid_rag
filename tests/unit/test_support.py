@@ -323,3 +323,24 @@ def test_current_version_question_keeps_temporal_disagreement():
         ],
     )
     assert "Limit 3" in grounded.answer and "Limit 7" in grounded.model_dump()["answer"]
+
+
+def test_source_comparisons_continue_only_for_supported_claims():
+    checked = []
+
+    class Scores(dict):
+        def get(self, pair, default=None):
+            checked.append(pair)
+            return super().get(pair, default)
+
+    texts = {"A": "Jo owns the policy.", "B": "The café serves fruit."}
+    valid, invalid = "The policy belongs to Jo.", "Lee owns the policy."
+    result, _ = review(
+        texts,
+        [fact(valid, "A"), fact(invalid, "A")],
+        Scores({(texts["A"], valid): YES}),
+    )
+    assert [claim.text for claim in result.claims] == [valid]
+    assert (texts["B"], valid) in checked
+    assert (texts["B"], invalid) not in checked
+    assert len(checked) == len(set(checked))
