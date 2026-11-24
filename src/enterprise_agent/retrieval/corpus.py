@@ -11,6 +11,14 @@ from enterprise_agent.storage.corpus_search import CorpusStore
 from enterprise_agent.storage.corpus_vectors import CorpusDense, vectors
 
 
+def fusion_options(enhanced: bool, constant: int | None = None) -> dict:
+    return {
+        "constant": (10 if enhanced else 60) if constant is None else constant,
+        "keyword_weight": 4 if enhanced else 1,
+        "keyword_prefix": 5 if enhanced else 0,
+    }
+
+
 def dense_pool(depth: int) -> int:
     return min(depth * 16, 1000)
 
@@ -57,15 +65,46 @@ class CorpusKeyword:
         return hits
 
 
+def document_score(
+    ranks: dict[str, int], constant: int, keyword_weight: float, keyword_prefix: int
+) -> float:
+    lead = ranks.get("keyword")
+    if lead is not None and lead <= keyword_prefix:
+        # The largest unprotected score includes both components at rank one.
+        return (keyword_weight + 1 + keyword_prefix + 1 - lead) / (constant + 1)
+    return sum(
+        (keyword_weight if name == "keyword" else 1) / (constant + rank)
+        for name, rank in ranks.items()
+    )
+
+
 class CorpusRetriever:
     def __init__(
-        self, store: CorpusStore, dense: CorpusDense, *, candidates=50, constant=60
+        self,
+        store: CorpusStore,
+        dense: CorpusDense,
+        *,
+        candidates=50,
+        constant=60,
+        keyword_weight=1,
+        keyword_prefix=0,
     ):
         self.store, self.dense = store, dense
+        if keyword_weight <= 0:
+            raise ValueError("keyword fusion weight must be positive")
+        if min(constant, keyword_prefix) < 0 or candidates < 1:
+            raise ValueError("invalid fusion depth, constant or prefix")
+        self.keyword_prefix = keyword_prefix
+        self.keyword_weight = keyword_weight
         self.candidates, self.constant = candidates, constant
 
     def search(
         self, query: str, k: int = 10, filters: SearchFilter | None = None
+    ) -> list[SearchHit]:
+        return self.ranked_union(query, k, filters)[:k]
+
+    def ranked_union(
+        self, query: str, k: int, filters: SearchFilter | None = None
     ) -> list[SearchHit]:
         filters = filters or SearchFilter()
         if k < 1 or not query.strip():
@@ -135,13 +174,15 @@ class CorpusRetriever:
         )
         add("dense", pairs)
         scores = {
-            n: sum(1 / (self.constant + i) for i in ranks.values())
+            n: document_score(
+                ranks, self.constant, self.keyword_weight, self.keyword_prefix
+            )
             for n, ranks in ranked.items()
         }
         ordered = sorted(
             ranked,
             key=lambda n: (-scores[n], min(ranked[n].values()), docs[n].document_id),
-        )[:k]
+        )
         return [
             SearchHit(
                 **representatives[n].model_dump(),

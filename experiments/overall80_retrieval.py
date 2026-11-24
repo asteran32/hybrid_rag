@@ -9,7 +9,11 @@ from enterprise_agent.evaluation.runner import write_report
 from enterprise_agent.generation.corpus import configured_corpus
 from enterprise_agent.ingestion.loader import SOURCES
 from enterprise_agent.models import AnswerScope, SearchFilter
-from enterprise_agent.retrieval.corpus import CorpusRetriever, dense_pool
+from enterprise_agent.retrieval.corpus import (
+    CorpusRetriever,
+    dense_pool,
+    fusion_options,
+)
 from enterprise_agent.retrieval.linked import (
     rerank_documents,
     resolve_reference,
@@ -28,7 +32,7 @@ def evaluate():
     rows = []
     with connect() as db:
         store, dense = configured_corpus(db)
-        retriever = CorpusRetriever(store, dense)
+        retriever = CorpusRetriever(store, dense, **fusion_options(True))
         for q in dev_questions():
             qid = q["question_id"]
             path = OUT / "retrieval-dev" / f"{qid}.json"

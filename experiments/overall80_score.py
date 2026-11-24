@@ -51,7 +51,13 @@ class CheckedJudgePool(ThreadPoolExecutor):
 
 
 def score(
-    arm: str, ids: list[str], workers: int, drafts: bool, *, wait_minutes=0
+    arm: str,
+    ids: list[str],
+    workers: int,
+    drafts: bool,
+    *,
+    wait_minutes=0,
+    document_policy="reported",
 ) -> None:
     import openai
 
@@ -105,7 +111,11 @@ def score(
             sleep(3)
         case = read(path)
         original = upstream[qid]
-        ids = case["document_ids"]
+        ids = (
+            case["document_ids"]
+            if document_policy == "reported"
+            else case["candidate_ids"][:10]
+        )
         text = case["response"]["answer"]
         if drafts:
             draft = case["audit"]["generation"]["outcome"]
@@ -178,7 +188,11 @@ def score(
         ThreadPoolExecutor(max_workers=workers) as pool,
     ):
         results = list(pool.map(one, ids))
-    tag = arm + ("-draft" if drafts else "")
+    tag = (
+        arm
+        + ("" if document_policy == "reported" else "-" + document_policy)
+        + ("-draft" if drafts else "")
+    )
     report = {
         "judge": JUDGE,
         "effort": "medium",
@@ -197,6 +211,9 @@ if __name__ == "__main__":
     p.add_argument("--workers", type=int, default=3)
     p.add_argument("--draft", action="store_true")
     p.add_argument(
+        "--document-policy", choices=("reported", "initial10"), default="reported"
+    )
+    p.add_argument(
         "--wait-minutes",
         type=int,
         default=0,
@@ -206,4 +223,11 @@ if __name__ == "__main__":
     from overall80_run import ids_for
 
     ids = read(args.ids) if args.ids else ids_for(args.split)
-    score(args.arm, ids, args.workers, args.draft, wait_minutes=args.wait_minutes)
+    score(
+        args.arm,
+        ids,
+        args.workers,
+        args.draft,
+        wait_minutes=args.wait_minutes,
+        document_policy=args.document_policy,
+    )

@@ -40,11 +40,11 @@ def run(arm, split, workers=1):
     from enterprise_agent.retrieval import reranking
     from enterprise_agent.validation import entailment
 
-    # The native sessions share RAM. Serialize local inference; overlap network waits.
-    native = Lock()
+    # The native sessions share RAM. Use one native call per model and overlap independent stages.
+    native = {entailment.classify_local: Lock(), reranking.score_passages: Lock()}
 
     def serial(fn, *args):
-        with native:
+        with native[fn]:
             return fn(*args)
 
     filters = SearchFilter(scope=AnswerScope(source_types=SOURCES))
@@ -75,7 +75,10 @@ def run(arm, split, workers=1):
         "passages": "linked-v1" if enhanced else "top-three-v1",
     }
     if enhanced:
+        from enterprise_agent.retrieval.corpus import fusion_options
+
         policy["verifier"] = "counterexample-compatibility-v2"
+        policy["fusion"] = fusion_options(True)
     dest = OUT / arm
     dest.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
@@ -145,6 +148,7 @@ def run(arm, split, workers=1):
                 "candidate_windows": result.context.candidate_windows,
                 "seconds": perf_counter() - start,
                 "stage_seconds": result.seconds,
+                "workers": workers,
                 "additional_queries": result.additional_queries,
                 "selected_passages": {
                     label: {

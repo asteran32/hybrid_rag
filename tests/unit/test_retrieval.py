@@ -66,3 +66,21 @@ def test_openai_adapter_orders_by_input_index(monkeypatch):
     assert checked_vectors(adapter, ["a", "b"]) == [[0, 1], [1, 0]]
     with pytest.raises(ValueError):
         ModelSpec(provider="openai", model=spec.model, dimensions=2000)
+
+
+def test_corpus_fusion_preserves_lexical_prefix_and_default_equal_weights():
+    from enterprise_agent.retrieval.corpus import document_score, fusion_options
+
+    both = {"keyword": 8, "dense": 1}
+    sparse = {"keyword": 1}
+    dense = {"dense": 1}
+    baseline = fusion_options(False)
+    enhanced = fusion_options(True)
+    assert document_score(sparse, **baseline) == document_score(dense, **baseline)
+    assert document_score(both, **baseline) > document_score(sparse, **baseline)
+    assert (
+        document_score(sparse, **enhanced)
+        > document_score({"keyword": 5}, **enhanced)
+        > document_score(both, **enhanced)
+        > document_score(dense, **enhanced)
+    )

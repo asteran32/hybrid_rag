@@ -13,7 +13,11 @@ from enterprise_agent.generation.recovery import VerificationAudit
 from enterprise_agent.generation.scope_review import compatibility_judge
 from enterprise_agent.generation.service import answer_from_passages
 from enterprise_agent.models import ChunkSettings, SearchFilter
-from enterprise_agent.retrieval.corpus import CorpusKeyword, CorpusRetriever
+from enterprise_agent.retrieval.corpus import (
+    CorpusKeyword,
+    CorpusRetriever,
+    fusion_options,
+)
 from enterprise_agent.retrieval.linked import (
     add_missing_context,
     rerank_documents,
@@ -84,7 +88,12 @@ def answer_corpus(
                 store,
                 dense,
                 candidates=request.candidates,
-                constant=request.rrf_constant,
+                **fusion_options(
+                    enhanced,
+                    request.rrf_constant
+                    if "rrf_constant" in request.model_fields_set
+                    else None,
+                ),
             )
         )
         hits = retriever.search(

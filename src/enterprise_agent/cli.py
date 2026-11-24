@@ -122,7 +122,9 @@ def parser() -> argparse.ArgumentParser:
     evaluation.add_argument("--dataset-version", required=True)
     evaluation.add_argument("--output", required=True, type=Path)
     for command in (search, answer, evaluation):
-        command.add_argument("--rrf-constant", type=int, default=60)
+        command.add_argument(
+            "--rrf-constant", type=int, default=60 if command is evaluation else None
+        )
         command.add_argument("--candidates", type=positive, default=50)
     return p
 
@@ -222,7 +224,11 @@ def search(db: psycopg.Connection, args: argparse.Namespace) -> None:
     )
     if args.method in {"corpus-keyword", "corpus-hybrid", "linked", "linked-mapped"}:
         from enterprise_agent.generation.corpus import configured_corpus
-        from enterprise_agent.retrieval.corpus import CorpusKeyword, CorpusRetriever
+        from enterprise_agent.retrieval.corpus import (
+            CorpusKeyword,
+            CorpusRetriever,
+            fusion_options,
+        )
 
         filters.scope = configured_scope()
         if not filters.scope.allows_source(filters.source_type):
@@ -235,7 +241,12 @@ def search(db: psycopg.Connection, args: argparse.Namespace) -> None:
             CorpusKeyword(store)
             if dense is None
             else CorpusRetriever(
-                store, dense, candidates=args.candidates, constant=args.rrf_constant
+                store,
+                dense,
+                candidates=args.candidates,
+                **fusion_options(
+                    args.method in {"linked", "linked-mapped"}, args.rrf_constant
+                ),
             )
         )
         if args.method in {"linked", "linked-mapped"}:
@@ -283,6 +294,12 @@ def read_query(args: argparse.Namespace, schema: type[Query]) -> Query:
 def main() -> int:
     load_dotenv(Path.cwd() / ".env")
     args = parser().parse_args()
+    if hasattr(args, "rrf_constant") and args.rrf_constant is None:
+        from enterprise_agent.retrieval.corpus import fusion_options
+
+        args.rrf_constant = fusion_options(args.method in {"linked", "linked-mapped"})[
+            "constant"
+        ]
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
         with connect() as db:
