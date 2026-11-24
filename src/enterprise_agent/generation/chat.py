@@ -35,6 +35,22 @@ def generate(question: str, passages: dict[str, str]) -> Generation:
     return read_generation(*_completion(answer_payload(question, passages)))
 
 
+def generate_detailed(question: str, passages: dict[str, str]) -> Generation:
+    payload = answer_payload(question, passages)
+    payload["messages"][0]["content"] += """
+First identify all requested entities, conditions, dates, numbers with their units,
+and list items. For each requested aspect inspect every relevant record. Compose a
+standalone answer that gives the decision or result and the specific supporting facts
+that explain it, including the actual values, actors, scope, exceptions and time window
+when supported. For a list, preserve each supported member. For a change, give the earlier
+and later state and their dates. Use short, independently verifiable claims and original
+source terminology. Cite all necessary passages, grouping a list only when the source lists
+the items together. The title identifies the record; cite a passage containing the fact.
+Do not fill missing facets with guesses. Do not include this internal checklist."""
+    outcome, info = _read(*_completion(payload), AnswerDraft, "grounded-facets-v1")
+    return Generation(outcome=outcome, info=info)
+
+
 def repair_claims(
     question: str, claims: dict[int, DraftClaim], passages: dict[str, str]
 ) -> RepairGeneration:

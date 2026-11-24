@@ -92,6 +92,11 @@ def _numeric_assertion(text: str) -> tuple[str, Decimal] | None:
     )
 
 
+def numeric_conflict(first: str, second: str) -> bool:
+    a, b = _numeric_assertion(first), _numeric_assertion(second)
+    return bool(a and b and a[0] == b[0] and a[1] != b[1])
+
+
 def review_support(
     draft: AnswerDraft,
     passages: dict[str, Passage],

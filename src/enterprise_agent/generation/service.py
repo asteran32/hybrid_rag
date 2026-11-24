@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from typing import Protocol
 
+from enterprise_agent.generation import scope_review
 from enterprise_agent.generation.chat import GenerationUnavailable
 from enterprise_agent.generation.contracts import (
     AnswerRequest,
@@ -174,12 +175,22 @@ def answer_from_passages(
     classify: Classifier,
     *,
     repair: Repair | None = None,
+    judge_scope: scope_review.Judge | None = None,
+    include_titles: bool = False,
     audit: VerificationAudit | None = None,
 ) -> GroundedAnswer:
     if not passages:
         return GroundedAnswer(status="abstained", limitations=["insufficient_evidence"])
     texts = {label: p.text for label, p in passages.items()}
-    generated = generate(question, texts)
+    inputs = (
+        {
+            label: f"[{p.chunk.source_type} | {p.chunk.title or p.chunk.document_id}]\n{p.text}"
+            for label, p in passages.items()
+        }
+        if include_titles
+        else texts
+    )
+    generated = generate(question, inputs)
     if audit is None:
         audit = VerificationAudit()
     audit.generation = generated
@@ -189,6 +200,28 @@ def answer_from_passages(
         draft, issues = review_support(
             generated.outcome, passages, classify, checks=audit.checks
         )
+        if judge_scope and draft.conflicts:
+            pairs = scope_review.candidates(
+                draft, generated.outcome, passages, audit.checks
+            )
+            if pairs:
+                fresh = store.load_evidence(chunk_ids, filters)
+                if any(
+                    fresh.get(p.chunk.chunk_id) != p.chunk for p in passages.values()
+                ):
+                    return GroundedAnswer(
+                        status="abstained",
+                        limitations=["evidence_changed"],
+                        generation=generated.info,
+                    )
+                try:
+                    votes, audit.scope_generation = judge_scope(question, pairs)
+                except GenerationUnavailable:
+                    votes = None
+                if isinstance(votes, scope_review.Votes):
+                    draft, audit.resolved_pairs = scope_review.accept_votes(
+                        draft, pairs, votes
+                    )
         parents = {
             c.index: c.claim
             for c in audit.checks

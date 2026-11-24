@@ -143,7 +143,9 @@ class FrozenSources:
         return {key: self.chunks[key] for key in ids if key in self.chunks}
 
 
-def generate_case(row: dict, names: dict, arm: str, method=chat.generate) -> None:
+def generate_case(
+    row: dict, names: dict, arm: str, method=chat.generate, *, precompute=False
+) -> None:
     qid = row["question_id"]
     dest = OUT / arm / f"{qid}.json"
     if dest.exists():
@@ -163,8 +165,10 @@ def generate_case(row: dict, names: dict, arm: str, method=chat.generate) -> Non
             }
         write_report(dest, result)
         return
-    if row["expected_doc_ids"] and arm in {"documents", "spans"}:
-        selected = read(OUT / "dev-contexts" / f"{qid}.json")[arm]
+    enhanced = arm.startswith("facets-")
+    base = arm.removeprefix("facets-")
+    if row["expected_doc_ids"] and base in {"documents", "spans"}:
+        selected = read(OUT / "dev-contexts" / f"{qid}.json")[base]
         docids = row["expected_doc_ids"]
     else:
         selected = previous["selected_passages"]
@@ -184,13 +188,26 @@ def generate_case(row: dict, names: dict, arm: str, method=chat.generate) -> Non
         passages[k] = Passage(k, c, p["text"], pos)
     audit = VerificationAudit()
     filters = SearchFilter(scope=AnswerScope(source_types=SOURCES))
+    from enterprise_agent.generation.scope_review import scope_judge
+
+    if enhanced and precompute:
+        chat.generate_detailed(
+            row["question"],
+            {
+                k: f"[{p.chunk.source_type} | {p.chunk.title or p.chunk.document_id}]\n{p.text}"
+                for k, p in passages.items()
+            },
+        )
+        return
     ans = answer_from_passages(
         row["question"],
         passages,
         filters,
         FrozenSources(chunks),
-        method,
+        chat.generate_detailed if enhanced else method,
         classify_local,
+        include_titles=enhanced,
+        judge_scope=scope_judge if enhanced else None,
         repair=chat.repair_claims,
         audit=audit,
     )
@@ -208,8 +225,18 @@ def generate_case(row: dict, names: dict, arm: str, method=chat.generate) -> Non
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "arm", choices=["prepare", "current", "current-draft", "documents", "spans"]
+        "arm",
+        choices=[
+            "prepare",
+            "current",
+            "current-draft",
+            "documents",
+            "spans",
+            "facets-current",
+            "facets-spans",
+        ],
     )
+    parser.add_argument("--precompute", action="store_true")
     args = parser.parse_args()
     os.environ.update(ANSWER_PROVIDER="openai", ANSWER_MODEL=MODEL)
     names = read(BENCH / "generated_data/uuid_index.json")
@@ -223,5 +250,18 @@ if __name__ == "__main__":
                 prepare(row, names)
     else:
         with cached_chat(OUT / "answer-calls"):
-            for row in rows:
-                generate_case(row, names, args.arm)
+            if args.precompute:
+                from concurrent.futures import ThreadPoolExecutor
+
+                with ThreadPoolExecutor(max_workers=3) as pool:
+                    list(
+                        pool.map(
+                            lambda row: generate_case(
+                                row, names, args.arm, precompute=True
+                            ),
+                            rows,
+                        )
+                    )
+            else:
+                for row in rows:
+                    generate_case(row, names, args.arm)

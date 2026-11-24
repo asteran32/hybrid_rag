@@ -142,3 +142,67 @@ def test_claim_audit_records_distinct_rejection_reasons_and_source_scores():
     assert checks[0].cited_scores == {}
     assert checks[2].cited_scores == {"A": UNKNOWN}
     assert checks[4].support == ["A"]
+
+
+def test_scope_review_requires_two_verbatim_scopes_and_preserves_real_disputes():
+    from enterprise_agent.generation.scope_review import Votes, accept_votes, candidates
+    from enterprise_agent.models import EvidenceChunk
+    from enterprise_agent.validation.support import ClaimCheck
+
+    a, b = "The router records telemetry.", "The scheduler records node load."
+
+    def passage(label, text, title):
+        c = EvidenceChunk(
+            chunk_id=label,
+            document_id="dsid_" + label,
+            position=0,
+            start_offset=0,
+            end_offset=len(text),
+            source_type="jira",
+            source_path=label,
+            title=title,
+            content=text,
+        )
+        return Passage(label, c, text, 0)
+
+    p = {"A": passage("A", a, "Router spec"), "B": passage("B", b, "Scheduler spec")}
+    draft = AnswerDraft(coverage="complete", claims=[fact(a, "A")], conflicts=[])
+    review = draft.model_copy(
+        update={
+            "conflicts": AnswerDraft(
+                coverage="partial", claims=[], conflicts=[{"left": "A", "right": "B"}]
+            ).conflicts
+        }
+    )
+    checks = [
+        ClaimCheck(
+            index=0,
+            claim=draft.claims[0],
+            reason="contradicted",
+            support=["A"],
+            counterevidence=["B"],
+        )
+    ]
+    cases = candidates(review, draft, p, checks)
+    assert len(cases) == 1
+
+    def vote(left, right):
+        return Votes(
+            decisions=[
+                {
+                    "pair": 0,
+                    "relation": "different_scope",
+                    "left_scope": left,
+                    "right_scope": right,
+                }
+            ]
+        )
+
+    assert accept_votes(review, cases, vote("router", "scheduler"))[1] == [0]
+    assert accept_votes(review, cases, vote("router", "invented scope"))[0].conflicts
+    assert not candidates(review, review, p, checks)
+    p = {
+        "A": passage("A", "The fee is $12.", "Fee"),
+        "B": passage("B", "The fee is $13.", "Fee"),
+    }
+    assert not candidates(review, draft, p, checks)
