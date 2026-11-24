@@ -69,7 +69,9 @@ def chunks_for(doc) -> list[EvidenceChunk]:
     ]
 
 
-def prepare(row: dict, names: dict[str, str]) -> None:
+def prepare(
+    row: dict, names: dict[str, str], directory: Path = OUT / "dev-contexts"
+) -> None:
     qid = row["question_id"]
     if not row["expected_doc_ids"]:
         return
@@ -130,7 +132,7 @@ def prepare(row: dict, names: dict[str, str]) -> None:
         }
 
     write_report(
-        OUT / "dev-contexts" / f"{qid}.json",
+        directory / f"{qid}.json",
         {"documents": record(doc_context), "spans": record(span_context)},
     )
 

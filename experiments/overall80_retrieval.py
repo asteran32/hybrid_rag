@@ -23,6 +23,22 @@ from enterprise_agent.storage.corpus_vectors import vectors
 from enterprise_agent.storage.db import connect
 
 
+def reference_hits(passages, spans):
+    """Count reference intervals covered by at least 60 source characters, or all if shorter."""
+    return sum(
+        any(
+            p.chunk.document_id == span["document_id"]
+            and min(
+                p.chunk.start_offset + p.chunk_offset + len(p.text), span["end_offset"]
+            )
+            - max(p.chunk.start_offset + p.chunk_offset, span["start_offset"])
+            >= min(60, len(span["text"]))
+            for p in passages.values()
+        )
+        for span in spans
+    )
+
+
 def evaluate(*, phrases=False):
     from functools import partial
 
@@ -81,21 +97,7 @@ def evaluate(*, phrases=False):
                 )
                 # Measure overlap with development reference-fact-selected source spans, with exact coordinates.
                 chosen = ranked_context.passages.values()
-                covered = sum(
-                    any(
-                        p.chunk.document_id == span["document_id"]
-                        and min(
-                            p.chunk.start_offset + p.chunk_offset + len(p.text),
-                            span["end_offset"],
-                        )
-                        - max(
-                            p.chunk.start_offset + p.chunk_offset, span["start_offset"]
-                        )
-                        >= min(60, len(span["text"]))
-                        for p in chosen
-                    )
-                    for span in raw_context.values()
-                )
+                covered = reference_hits(ranked_context.passages, raw_context.values())
                 variants[f"{depth}/{budget}/{int(links)}"] = {
                     "docs": ranked_context.expanded_document_ids,
                     "selected": list(

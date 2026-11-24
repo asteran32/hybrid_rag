@@ -58,7 +58,7 @@ def run(arm, split, workers=1, *, cached_only=False):
     enhanced = arm.startswith(("linked-", "mapped-"))
     method = (
         "linked-phrase"
-        if arm == "linked-phrase"
+        if arm in {"linked-phrase", "linked-reread"}
         else "linked-mapped"
         if arm.startswith("mapped-")
         else "linked"
@@ -82,8 +82,10 @@ def run(arm, split, workers=1, *, cached_only=False):
 
         policy["verifier"] = "counterexample-compatibility-v2"
         policy["fusion"] = fusion_options(True)
-    if arm == "linked-phrase":
+    if method == "linked-phrase":
         policy["phrase_candidates"] = 500
+    if arm == "linked-reread":
+        policy["passages"] = "linked-subject-reread-v1"
     dest = OUT / arm
     dest.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
@@ -124,7 +126,12 @@ def run(arm, split, workers=1, *, cached_only=False):
             if path.exists():
                 return
             start = perf_counter()
-            req = AnswerRequest(question=texts[qid], method=method, top_k=10)
+            req = AnswerRequest(
+                question=texts[qid],
+                method=method,
+                top_k=10,
+                reread=arm == "linked-reread",
+            )
             local_store, local_dense = resources()
             try:
                 result = answer_corpus(
@@ -185,6 +192,9 @@ def run(arm, split, workers=1, *, cached_only=False):
                     for label, p in result.context.passages.items()
                 },
             }
+            if req.reread:
+                record["reread_facets"] = result.context.reread_facets
+                record["reread_candidates"] = result.context.reread_candidates
             write_report(path, record)
             print(qid, answer.status, round(record["seconds"], 2), flush=True)
 
@@ -225,6 +235,7 @@ if __name__ == "__main__":
             "linked-10",
             "linked-20",
             "linked-phrase",
+            "linked-reread",
             "linked-6k",
             "mapped-10",
         ),
