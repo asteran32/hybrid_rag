@@ -90,6 +90,7 @@ def summarize():
     scores = {}
     details = {}
     development = {q["question_id"] for q in dev_questions()}
+    holdout = set(read(HERE / "overall80-holdout100.json"))
     for f in sorted(OUT.glob("*-scores.json")):
         data = read(f)
         key = f.stem.removesuffix("-scores")
@@ -110,6 +111,15 @@ def summarize():
             }
             remaining = [metric(r) for r in qs if r["question_id"] not in development]
             scores[key]["excluding_development"] = round(mean(remaining), 2)
+            unseen = [
+                metric(r) for r in qs if r["question_id"] not in development | holdout
+            ]
+            if unseen:
+                scores[key]["excluding_development_and_holdout"] = {
+                    "count": len(unseen),
+                    "overall": round(mean(unseen), 2),
+                }
+            scores[key]["type_counts"] = dict(Counter(r["question_type"] for r in qs))
     embeddings = {
         f.stem: {k: v for k, v in read(f).items() if k not in {"questions"}}
         for f in sorted((OUT / "embeddings").glob("*.json"))
@@ -121,6 +131,8 @@ def summarize():
         ("current-30", "current-draft-30"),
         ("spans-draft-30", "facets-spans-draft-30"),
         ("full-control-100", "linked-10-100"),
+        ("full-control-100", "linked-20-100"),
+        ("full-control-100", "linked-6k-100"),
         ("full-control-100", "mapped-10-100"),
     ):
         if control in details and arm in details:

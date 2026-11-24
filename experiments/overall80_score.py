@@ -8,6 +8,7 @@ import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from contextvars import ContextVar, copy_context
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,6 +18,8 @@ from enterprise_agent.evaluation.runner import write_report
 
 JUDGE = "gpt-5.4-2026-03-05"
 ABSTENTION = "Insufficient evidence to answer."
+QUESTION = ContextVar("judge_question", default=None)
+STAGE = ContextVar("judge_stage", default=None)
 
 
 def digest(obj) -> str:
@@ -39,7 +42,7 @@ class CheckedJudgePool(ThreadPoolExecutor):
         self.requests = []
 
     def submit(self, fn, *args, **kwargs):
-        future = super().submit(fn, *args, **kwargs)
+        future = super().submit(copy_context().run, fn, *args, **kwargs)
         self.requests.append(future)
         return future
 
@@ -96,6 +99,9 @@ def score(
                     OUT / "usage-judge" / f"{resp.id}.json",
                     {
                         "model": resp.model,
+                        "arm": arm,
+                        "question_id": QUESTION.get(),
+                        "stage": STAGE.get(),
                         "effort": resp.reasoning.effort,
                         "usage": resp.usage.model_dump(),
                     },
@@ -105,6 +111,8 @@ def score(
     def one(qid):
         from time import monotonic, sleep
 
+        QUESTION.set(qid)
+        STAGE.set("reference")
         path = OUT / arm / f"{qid}.json"
         deadline = monotonic() + wait_minutes * 60
         while not path.exists() and monotonic() < deadline:
@@ -154,6 +162,7 @@ def score(
             / "judge-answers"
             / (digest([JUDGE, "medium", original, effective, sub]) + ".json")
         )
+        STAGE.set("answer")
         with locked(path):
             if path.exists():
                 return read(path)
