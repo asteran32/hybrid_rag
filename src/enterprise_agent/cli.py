@@ -41,6 +41,11 @@ def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="enterprise-agent")
     commands = p.add_subparsers(dest="command", required=True)
     commands.add_parser("init-db")
+    corpus = commands.add_parser(
+        "build-corpus",
+        help="index a complete benchmark checkout by title and body with BM25",
+    )
+    corpus.add_argument("--input", type=Path, required=True)
     load = commands.add_parser("ingest")
     load.add_argument("--input", required=True, type=Path)
     load.add_argument("--source-type", choices=SOURCES)
@@ -211,6 +216,10 @@ def main() -> int:
         with connect() as db:
             if args.command == "init-db":
                 initialize(db)
+            elif args.command == "build-corpus":
+                from enterprise_agent.storage.corpus import build_corpus
+
+                print(json.dumps(build_corpus(db, args.input), indent=2))
             elif args.command == "ingest":
                 settings = ChunkSettings(size=args.chunk_size, overlap=args.overlap)
                 stats = ingest(
