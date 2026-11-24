@@ -6,18 +6,28 @@
 
 [워크플로우와 검증 그래프 보기 (HTML)](experiments/workflow-report.html) · 파일을 내려받아 브라우저에서 열면 수집·답변 단계와 표본 실험 결과를 살펴볼 수 있습니다.
 
-하이브리드 검색의 동일한 30개 초안에서 근거 검증 모델을 바꾸고 탈락한 주장을 한 번 재작성했을 때 Onyx Overall Score가 10.00점에서 20.00점으로 올랐습니다. [검증기 비교 실험](experiments/verifier-paired30.md)
-
-후속 실험에서는 같은 검증기를 사용하고 상위 3문서 본문에서 답변 근거를 재정렬했습니다. 같은 30문항에서 두 방식의 답변을 다시 생성한 결과, 기존 청크 앞부분 방식의 Overall은 16.67점, 본문 재정렬 방식은 30.28점이었습니다. [본문 구간 재정렬 실험](experiments/document-passages30.md) · [Overall 80점 목표와 단계별 실험 계획](experiments/overall80-plan.md)
-
-
 ## 전체 코퍼스 Hybrid RAG
 
 로컬 EnterpriseRAG-Bench의 문서 511,958개를 대상으로 검색할 수 있습니다. `corpus-keyword`는 제목과 본문의 BM25, `corpus-hybrid`는 BM25와 벡터 검색을 사용합니다. `linked`는 후보 문서를 다시 순위화하고 같은 절의 이웃과 명시적으로 연결된 원문을 읽습니다. `linked-phrase`는 BM25 상위 500개에서 원문 구문과 인용된 식별자의 일치를 먼저 반영합니다. `linked-mapped`는 추가 모델 호출로 항목별 근거를 추출하고 누락 항목을 검색하는 실험 방식입니다. [코퍼스, 모델별 비교와 공식 채점 결과](experiments/overall80-rollout.md)
 
-세 `linked` 검색 방식에서 `--reread`를 켜면 이미 연 문서에서 시간·결정 조건·표의 값을 다시 찾습니다. `--preserve-facts`를 함께 켜면 답변의 수치와 단위를 인용과 대조하고, 복합 주장 중 독립적으로 뒷받침되는 사실을 남깁니다. HTTP `POST /answer`에서도 `reread`와 `preserve_facts`를 지정할 수 있습니다. [구현과 개발 30문항·검증 100문항 평가](experiments/priority1-reread.md)
+세 `linked` 검색 방식에서 `--reread`를 켜면 이미 연 문서에서 시간·결정 조건·표의 값을 다시 찾습니다. 답변 검증 옵션 `--preserve-facts`는 수치와 단위를 인용과 대조하고, 복합 주장 중 독립적으로 뒷받침되는 사실을 남깁니다. 두 옵션은 기본값이 꺼져 있으며, HTTP `POST /answer`에서는 `reread`와 `preserve_facts`를 각각 `true`로 지정해 켭니다.
 
-전체 코퍼스에서 BM25와 기존 답변기를 사용한 개발 30문항의 공식 Overall은 **10.00점**입니다. 기존 180문서에서 얻은 근거를 고정한 답변·검증 실험에서는 **30.28점에서 55.67점**으로 올랐습니다. 사전 고정 검증 100문항과 전체 500문항의 공식 답변 점수는 OpenAI 프로젝트 잔액 소진으로 미측정입니다. [측정 조건과 완료된 결과](experiments/overall80-rollout.md)
+### 본문 재검색과 답변 검증 결과
+
+기존 `linked-phrase`와 두 옵션을 켠 구성을 같은 상위 10문서와 12,000자 본문 예산으로 비교했습니다. **기준 근거 구간 포함률**은 답변기에 전달한 본문이 정답 근거로 선정한 원문 구간을 얼마나 포함하는지 문항별로 계산한 평균입니다.
+
+| 평가 집합 | 정답 문서가 있는 문항 | 기존 포함률 | 개선 후 포함률 | 변화 |
+|---|---:|---:|---:|---:|
+| 개발 30문항 | 27 | 32.36% | 38.84% | +6.48%p |
+| 독립 검증 100문항 | 94 | 43.49% | 43.99% | +0.50%p |
+
+독립 검증에서는 3문항에 근거 구간이 하나씩 더 전달됐고, 나머지 91문항의 적중 수는 같았습니다. 예를 들어 사용량 경보 질문에서 GitHub PR을 다시 읽어 경고 기준인 ‘편차 0.5% 초과가 2시간 지속’과 긴급 호출 기준인 ‘1.0% 초과가 1시간 지속’을 함께 찾았습니다. 답변기에 전달한 문서의 Recall은 양쪽 모두 75.57%였습니다. [문항별 결과와 평가 방법](experiments/priority1-reread.md)
+
+답변 검증만 비교한 개발 30문항에서는 기존 검색 근거를 사용했을 때 답변이 모두 같았습니다. 정답 사실로 선정한 원문을 제공한 별도 비교에서는 1문항이 답변 보류에서 부분 답변으로 바뀌었습니다. [초안별 검증 결과](experiments/priority2-verifier-dev.json)
+
+**두 옵션을 켠 구성의 공식 Overall은 미측정입니다.** OpenAI 프로젝트 잔액 소진으로 새 답변 생성이 중단됐습니다. 재사용할 수 있는 공식 채점은 개발 1/30건, 독립 검증 0/100건이어서 전체 500문항의 80점 달성 여부도 확인할 수 없습니다. [공식 채점 범위](experiments/priority1-reread.md#공식-답변-점수의-측정-범위)
+
+### 전체 코퍼스에서 실행하기
 
 pgvector를 설치한 별도 PostgreSQL 데이터베이스에서 다음 명령으로 전체 색인을 구축합니다. 같은 스냅샷에서는 완료된 배치부터 이어집니다. `CORPUS_DATASET`은 색인에 사용한 원본 체크아웃을 가리켜야 합니다.
 
@@ -35,8 +45,10 @@ export EMBEDDING_PROVIDER=model2vec EMBEDDING_INPUT=title_body
 ```bash
 export ANSWER_ACCESS_SCOPE='{"source_types":["jira","slack"]}'
 export ANSWER_PROVIDER=openai ANSWER_MODEL=gpt-5.4-mini-2026-03-17
-.venv/bin/enterprise-agent search "What is the rollback procedure?" --method linked --top-k 5
-.venv/bin/enterprise-agent answer "What is the rollback procedure?" --method linked --document-depth 10 --context-chars 12000
+rag_question="Under what conditions can we re-enable v2 for Northwind's long-context workload on L40S?"
+.venv/bin/enterprise-agent search "$rag_question" --method linked-phrase --top-k 10
+.venv/bin/enterprise-agent answer "$rag_question" --method linked-phrase \
+  --document-depth 10 --context-chars 12000 --reread --preserve-facts
 ```
 
 ## Overview
@@ -308,7 +320,7 @@ LLM과 채팅 어댑터를 제외한 검증은 아래 명령으로 실행합니�
 HF_HUB_OFFLINE=1 uv run --locked --all-extras pytest -q -m 'not llm'
 ```
 
-표본 DB와 별도의 테스트 DB를 지정한 실행에서 94개가 통과했고 실제 가중치를 요구하는 테스트 2개를 건너뛰었으며 LLM 표시 테스트 7개를 제외했습니다. 두 모델을 캐시한 뒤 `RAG_TEST_REAL_RERANKER=1 RAG_TEST_REAL_VERIFIER=1 HF_HUB_OFFLINE=1` 환경에서 전체 테스트를 실행하면 CPU 구간 재정렬과 근거 검증을 함께 확인합니다. 이 구성에서 103개가 통과했습니다.
+전용 PostgreSQL 테스트 DB를 지정하고 두 모델을 캐시한 뒤 `RAG_TEST_REAL_RERANKER=1 RAG_TEST_REAL_VERIFIER=1 HF_HUB_OFFLINE=1` 환경에서 전체 테스트를 실행하면 CPU 구간 재정렬과 근거 검증을 함께 확인합니다. 본문 재검색과 수치·단위 검증을 포함한 실행에서 **148개가 통과**했습니다. [테스트 조건과 결과](experiments/priority1-reread.md#실행)
 
 위 데이터 버전은 검증에 사용한 벤치마크 커밋입니다. 다른 버전에서는 자신의 체크아웃이나 배포 식별자를 지정합니다. 평가기는 세 검색기를 같은 읽기 전용 DB 스냅샷에서 실행합니다. 선택한 모델이 모든 청크를 인덱싱했는지 확인하고, 코퍼스·질문 파일 해시, 청크 설정, 모델 리비전, 후보 수, 질문별 검색 순위·점수·소요 시간을 JSON에 저장합니다. 질문 원문만 검색기에 전달합니다.
 
@@ -331,6 +343,14 @@ HF_HUB_OFFLINE=1 uv run --locked --all-extras pytest -q -m 'not llm'
 Phase 3에서는 같은 표본 DB와 로컬 생성 모델로 CLI 및 HTTP 요청을 실행하고, 반환된 인용 위치를 원본 JSON과 대조했습니다. [Phase 3 검증 방법과 결과](experiments/phase3-verification.md)
 
 Phase 4 파일럿에서 정답 문서가 DB에 있는 24문항의 Recall@10은 하이브리드 79.69%, 다단계 검색 70.83%였습니다. 대조 문항까지 포함한 30문항에서 OpenAI를 109회 호출했고, 보고된 사용량 기준 비용은 US$0.19588이었습니다. [Phase 4 OpenAI 파일럿 보고서](experiments/phase4-openai-pilot30.md)
+
+### 이전 실험의 공식 Overall
+
+하이브리드 검색의 동일한 30개 초안에서 근거 검증 모델을 바꾸고 탈락한 주장을 한 번 재작성했을 때 Onyx Overall Score가 10.00점에서 20.00점으로 올랐습니다. [검증기 비교 실험](experiments/verifier-paired30.md)
+
+후속 실험에서는 같은 검증기를 사용하고 상위 3문서 본문에서 답변 근거를 재정렬했습니다. 같은 30문항에서 두 방식의 답변을 다시 생성한 결과, 기존 청크 앞부분 방식의 Overall은 16.67점, 본문 재정렬 방식은 30.28점이었습니다. [본문 구간 재정렬 실험](experiments/document-passages30.md) · [Overall 80점 목표와 단계별 실험 계획](experiments/overall80-plan.md)
+
+전체 코퍼스에서 BM25와 기존 답변기를 사용한 개발 30문항의 공식 Overall은 **10.00점**입니다. 기존 180문서에서 얻은 근거를 고정한 답변·검증 실험에서는 **30.28점에서 55.67점**으로 올랐습니다. [측정 조건과 완료된 결과](experiments/overall80-rollout.md)
 
 ## Retrieval & Answering Policy
 
