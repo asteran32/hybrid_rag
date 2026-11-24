@@ -55,8 +55,16 @@ def run(arm, split, workers=1):
     ids = ids_for(split)
     os.environ.update(ANSWER_PROVIDER="openai", ANSWER_MODEL=MODEL)
     keyword = arm == "full-bm25"
-    enhanced = arm.startswith("linked-")
-    method = "linked" if enhanced else "corpus-keyword" if keyword else "corpus-hybrid"
+    enhanced = arm.startswith(("linked-", "mapped-"))
+    method = (
+        "linked-mapped"
+        if arm.startswith("mapped-")
+        else "linked"
+        if enhanced
+        else "corpus-keyword"
+        if keyword
+        else "corpus-hybrid"
+    )
     policy = {
         "arm": arm,
         "method": method,
@@ -134,6 +142,8 @@ def run(arm, split, workers=1):
                 "expanded_ids": result.context.expanded_document_ids,
                 "candidate_windows": result.context.candidate_windows,
                 "seconds": perf_counter() - start,
+                "stage_seconds": result.seconds,
+                "additional_queries": result.additional_queries,
                 "selected_passages": {
                     label: {
                         "document_id": p.chunk.document_id,
@@ -158,6 +168,7 @@ def run(arm, split, workers=1):
             "select_hybrid_passages",
             "select_linked_passages",
             "rerank_documents",
+            "add_missing_context",
         ):
             fn = getattr(runtime, name)
             stack.enter_context(
@@ -175,7 +186,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "arm",
-        choices=("full-bm25", "full-control", "linked-10", "linked-20", "linked-6k"),
+        choices=(
+            "full-bm25",
+            "full-control",
+            "linked-10",
+            "linked-20",
+            "linked-6k",
+            "mapped-10",
+        ),
     )
     parser.add_argument("--split", choices=("dev", "holdout", "all"), default="dev")
     parser.add_argument("--workers", type=int, default=2)

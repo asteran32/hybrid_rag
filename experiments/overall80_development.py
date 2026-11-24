@@ -165,8 +165,9 @@ def generate_case(
             }
         write_report(dest, result)
         return
-    enhanced = arm.startswith("facets-")
-    base = arm.removeprefix("facets-")
+    mapped = arm.startswith("mapped-")
+    enhanced = mapped or arm.startswith("facets-")
+    base = arm.removeprefix("facets-").removeprefix("mapped-")
     if row["expected_doc_ids"] and base in {"documents", "spans"}:
         selected = read(OUT / "dev-contexts" / f"{qid}.json")[base]
         docids = row["expected_doc_ids"]
@@ -190,12 +191,38 @@ def generate_case(
     filters = SearchFilter(scope=AnswerScope(source_types=SOURCES))
     from enterprise_agent.generation.scope_review import scope_judge
 
+    focus = {}
+    generator = chat.generate_detailed if enhanced else method
+    if mapped:
+        from functools import partial
+
+        from enterprise_agent.generation import facets
+
+        mapping, audit.map_generation = facets.extract(row["question"], passages)
+        audit.evidence_map = mapping.model_dump()
+        generator = partial(facets.generate, mapping=mapping)
+        for fact in mapping.facts:
+            focus.setdefault(fact.label, []).append(fact.quote)
     if enhanced and precompute:
-        chat.generate_detailed(
+        generation = generator(
             row["question"],
             {
                 k: f"[{p.chunk.source_type} | {p.chunk.title or p.chunk.document_id}]\n{p.text}"
                 for k, p in passages.items()
+            },
+        )
+        draft = generation.outcome
+        write_report(
+            OUT / (arm + "-draft") / f"{qid}.json",
+            {
+                "question_id": qid,
+                "document_ids": docids,
+                "response": {
+                    "answer": "\n".join(c.text for c in draft.claims)
+                    if not isinstance(draft, str)
+                    else None
+                },
+                "audit": {"generation": generation.model_dump()},
             },
         )
         return
@@ -204,9 +231,10 @@ def generate_case(
         passages,
         filters,
         FrozenSources(chunks),
-        chat.generate_detailed if enhanced else method,
+        generator,
         classify_local,
         include_titles=enhanced,
+        focused=focus,
         judge_scope=scope_judge if enhanced else None,
         repair=chat.repair_claims,
         audit=audit,
@@ -234,6 +262,7 @@ if __name__ == "__main__":
             "spans",
             "facets-current",
             "facets-spans",
+            "mapped-spans",
         ],
     )
     parser.add_argument("--precompute", action="store_true")

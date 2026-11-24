@@ -143,7 +143,7 @@ class CorpusDense:
         if not status or not status["ready"]:
             raise ValueError("build the matching full-corpus vector profile first")
 
-    def candidates(self, query: np.ndarray, k: int, filters: SearchFilter):
+    def candidates(self, query: np.ndarray, k: int, filters: SearchFilter, *, exact=False):
         condition, args = self.store.restriction(filters)
         if condition == "FALSE":
             return []
@@ -155,18 +155,21 @@ class CorpusDense:
             ).format(sql.SQL(condition))
         )
         qry = sql.SQL(
-            "SELECT row_id,position FROM {} {} ORDER BY embedding <~> %s::bit({}) LIMIT %s"
+            "SELECT row_id,position,embedding <~> %s::bit({}) AS distance FROM {} {} ORDER BY distance LIMIT %s"
         ).format(
+            sql.Literal(self.provider.spec.dimensions),
             sql.Identifier(self.name),
             restriction,
-            sql.Literal(self.provider.spec.dimensions),
         )
         with self.store.db.transaction():
+            if exact:
+                self.store.db.execute("SET LOCAL enable_indexscan=off")
+                self.store.db.execute("SET LOCAL enable_bitmapscan=off")
             self.store.db.execute("SET LOCAL hnsw.iterative_scan = strict_order")
             self.store.db.execute(
                 "SELECT set_config('hnsw.ef_search',%s,true)",
                 [str(min(1000, max(100, k)))],
             )
             return self.store.db.execute(
-                qry, [*args, next(signatures(query)), k]
+                qry, [next(signatures(query)), *args, k]
             ).fetchall()

@@ -31,7 +31,28 @@ def locked(path: Path):
         yield
 
 
-def score(arm: str, ids: list[str], workers: int, drafts: bool) -> None:
+class CheckedJudgePool(ThreadPoolExecutor):
+    """Upstream assigns zero on a failed fact request. Keep that question retryable."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.requests = []
+
+    def submit(self, fn, *args, **kwargs):
+        future = super().submit(fn, *args, **kwargs)
+        self.requests.append(future)
+        return future
+
+    def __exit__(self, *exc):
+        super().__exit__(*exc)
+        if exc[0] is None:
+            for future in self.requests:
+                future.result()
+
+
+def score(
+    arm: str, ids: list[str], workers: int, drafts: bool, *, wait_minutes=0
+) -> None:
     import openai
 
     os.environ.update(
@@ -76,7 +97,13 @@ def score(arm: str, ids: list[str], workers: int, drafts: bool) -> None:
             yield event
 
     def one(qid):
-        case = read(OUT / arm / f"{qid}.json")
+        from time import monotonic, sleep
+
+        path = OUT / arm / f"{qid}.json"
+        deadline = monotonic() + wait_minutes * 60
+        while not path.exists() and monotonic() < deadline:
+            sleep(3)
+        case = read(path)
         original = upstream[qid]
         ids = case["document_ids"]
         text = case["response"]["answer"]
@@ -108,7 +135,7 @@ def score(arm: str, ids: list[str], workers: int, drafts: bool) -> None:
                     and set(ids) != set(original["expected_doc_ids"])
                 ):
                     status, changed = process_question_docs(sub, {qid: original}, names)
-                    if "[WARN]" in status:
+                    if "unusable output" in status or "regeneration failed" in status:
                         raise RuntimeError(f"incomplete official correction for {qid}")
                     effective = changed or original
                 write_report(cached_ref, effective)
@@ -144,6 +171,10 @@ def score(arm: str, ids: list[str], workers: int, drafts: bool) -> None:
 
     with (
         patch.object(openai.Stream, "__iter__", record_usage),
+        patch(
+            "src.scripts.answer_evaluation.metrics_based_eval.ThreadPoolExecutor",
+            CheckedJudgePool,
+        ),
         ThreadPoolExecutor(max_workers=workers) as pool,
     ):
         results = list(pool.map(one, ids))
@@ -162,15 +193,17 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("arm")
     p.add_argument("--ids", type=Path)
+    p.add_argument("--split", choices=("dev", "holdout", "all"), default="dev")
     p.add_argument("--workers", type=int, default=3)
     p.add_argument("--draft", action="store_true")
-    args = p.parse_args()
-    ids = (
-        read(args.ids)
-        if args.ids
-        else [
-            q["question_id"]
-            for q in read(HERE / "phase4-openai-pilot30-summary.json")["questions"]
-        ]
+    p.add_argument(
+        "--wait-minutes",
+        type=int,
+        default=0,
+        help="wait for a concurrently generated submission",
     )
-    score(args.arm, ids, args.workers, args.draft)
+    args = p.parse_args()
+    from overall80_run import ids_for
+
+    ids = read(args.ids) if args.ids else ids_for(args.split)
+    score(args.arm, ids, args.workers, args.draft, wait_minutes=args.wait_minutes)

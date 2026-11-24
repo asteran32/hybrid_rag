@@ -1,0 +1,153 @@
+"""Summarize actual rollout artifacts, with paired uncertainty and completed-call costs."""
+
+import json
+from collections import Counter
+from statistics import mean
+
+import numpy as np
+from overall80_development import HERE, OUT, dev_questions, read
+
+from enterprise_agent.evaluation.runner import write_report
+
+
+def metric(row):
+    return row["completeness_pct"] if row["answer_correct"] else 0.0
+
+
+def paired(a, b):
+    by_id = {r["question_id"]: metric(r) for r in a}
+    diffs = np.asarray([metric(r) - by_id[r["question_id"]] for r in b], dtype=float)
+    draws = np.random.default_rng(812).choice(diffs, (10000, len(diffs))).mean(axis=1)
+    return {
+        "difference": round(float(diffs.mean()), 2),
+        "paired_95": [round(float(n), 2) for n in np.quantile(draws, [0.025, 0.975])],
+    }
+
+
+def costs():
+    rows = Counter()
+    for path in (OUT / "answer-calls").glob("*.json"):
+        u = read(path)["usage"]
+        rows["answer_calls"] += 1
+        rows["answer_input"] += u["prompt_tokens"]
+        rows["answer_cached"] += (u.get("prompt_tokens_details") or {}).get(
+            "cached_tokens", 0
+        ) or 0
+        rows["answer_output"] += u["completion_tokens"]
+    for path in (OUT / "usage-judge").glob("*.json"):
+        u = read(path)["usage"]
+        rows["judge_calls"] += 1
+        rows["judge_input"] += u["input_tokens"]
+        rows["judge_cached"] += (u.get("input_tokens_details") or {}).get(
+            "cached_tokens", 0
+        ) or 0
+        rows["judge_output"] += u["output_tokens"]
+    rows["embedding_tokens"] = sum(
+        read(f)["embedding_input_tokens"]
+        for f in (OUT / "embeddings").glob("openai-*.json")
+    )
+    rate = lambda name, i, c, o: (
+        (
+            (rows[name + "_input"] - rows[name + "_cached"]) * i
+            + rows[name + "_cached"] * c
+            + rows[name + "_output"] * o
+        )
+        / 1e6
+    )
+    return {
+        **rows,
+        "answer_usd": round(rate("answer", 0.75, 0.075, 4.50), 5),
+        "judge_usd": round(rate("judge", 2.50, 0.25, 15), 5),
+        "embedding_usd": round(rows["embedding_tokens"] * 0.02 / 1e6, 5),
+    }
+
+
+def summarize():
+    scores = {}
+    details = {}
+    development = {q["question_id"] for q in dev_questions()}
+    for f in sorted(OUT.glob("*-scores.json")):
+        data = read(f)
+        key = f.stem.removesuffix("-scores")
+        qs = data["questions"]
+        summary = data["summary"]
+        scores[key] = {
+            **summary,
+            "correct_conditional_completeness": round(
+                mean([r["completeness_pct"] for r in qs if r["answer_correct"]] or [0]),
+                2,
+            ),
+        }
+        details[key] = qs
+        if len(qs) >= 100:
+            scores[key]["by_type"] = {
+                t: round(mean(metric(r) for r in qs if r["question_type"] == t), 2)
+                for t in sorted({r["question_type"] for r in qs})
+            }
+            remaining = [metric(r) for r in qs if r["question_id"] not in development]
+            scores[key]["excluding_development"] = round(mean(remaining), 2)
+    embeddings = {
+        f.stem: {k: v for k, v in read(f).items() if k not in {"questions"}}
+        for f in sorted((OUT / "embeddings").glob("*.json"))
+    }
+    lexical = read(OUT / "bm25-dev.json")
+    latency = [r["seconds"] for r in lexical["questions"]]
+    pairs = {}
+    for control, arm in (
+        ("current-30", "current-draft-30"),
+        ("spans-draft-30", "facets-spans-draft-30"),
+        ("full-control-100", "linked-10-100"),
+        ("full-control-100", "mapped-10-100"),
+    ):
+        if control in details and arm in details:
+            pairs[arm + " minus " + control] = paired(details[control], details[arm])
+    operations = {}
+    for key, qs in details.items():
+        arm = key.rsplit("-", 1)[0]
+        if arm not in {
+            "linked-10",
+            "linked-20",
+            "linked-6k",
+            "mapped-10",
+            "full-control",
+            "full-bm25",
+        }:
+            continue
+        cases = [read(OUT / arm / (r["question_id"] + ".json")) for r in qs]
+        times = [r["seconds"] for r in cases]
+        citations = [
+            c
+            for case in cases
+            for claim in case["response"]["claims"]
+            for c in claim["citations"]
+        ]
+        operations[key] = {
+            "p50_seconds": round(float(np.median(times)), 2),
+            "p95_seconds": round(float(np.percentile(times, 95)), 2),
+            "answer_status": dict(Counter(r["response"]["status"] for r in cases)),
+            "claim_citations": len(citations),
+            "mean_submitted_documents": round(
+                mean(len(r["document_ids"]) for r in cases), 2
+            ),
+        }
+    return {
+        "corpus": read(OUT / "full-lexical.json"),
+        "bm25_dev": {
+            **{k: v for k, v in lexical.items() if k != "questions"},
+            "p95_seconds": round(float(np.percentile(latency, 95)), 3),
+        },
+        "embeddings": embeddings,
+        "official": scores,
+        "paired": pairs,
+        "operations": operations,
+        "completed_usage": costs(),
+        "full_retrieval": read(OUT / "retrieval-dev.json")["summary"]
+        if (OUT / "retrieval-dev.json").exists()
+        else None,
+    }
+
+
+if __name__ == "__main__":
+    result = summarize()
+    write_report(HERE / "overall80-rollout-summary.json", result)
+    print(json.dumps(result["completed_usage"]))

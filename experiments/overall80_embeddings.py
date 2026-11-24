@@ -18,7 +18,7 @@ from enterprise_agent.storage.documents import save_document
 from enterprise_agent.storage.search import SearchStore
 
 
-def run(strategy: str) -> None:
+def run(strategy: str, headings=False) -> None:
     model = configured_embedder()
     cases = dev_questions()
     queries = [r["question"] for r in cases]
@@ -43,10 +43,22 @@ def run(strategy: str) -> None:
         for doc in docs:
             children = chunk_document(doc, settings)
             save_document(db, doc, children, settings)
-            chunks.extend(
-                (c.chunk_id, doc.document_id, model.spec.passage(doc.title, c.content))
-                for c in children
-            )
+            from enterprise_agent.ingestion.structure import sections
+
+            parents = list(sections(doc.content, doc.source_type)) if headings else []
+            for c in children:
+                heading = next(
+                    (p.heading for p in parents if p.start <= c.start_offset < p.end),
+                    "",
+                )
+                title = (
+                    " / ".join(t for t in (doc.title, heading) if t)
+                    if heading
+                    else doc.title
+                )
+                chunks.append(
+                    (c.chunk_id, doc.document_id, model.spec.passage(title, c.content))
+                )
         store = SearchStore(db)
         lex = [[h.chunk_id for h in store.keyword(q, 50, None)] for q in queries]
     texts = queries + [v[2] for v in chunks]
@@ -108,7 +120,16 @@ def run(strategy: str) -> None:
         }
         for a in ("lexical", "dense", "hybrid")
     }
+    signs = vec > 0
+    recalled = []
+    for i in range(len(queries)):
+        dist = np.count_nonzero(signs[len(queries) :] != signs[i], axis=1)
+        pool = np.argsort(dist, kind="stable")[:200]
+        correct = set(np.argsort(-similarities[i], kind="stable")[:50])
+        recalled.append(len(correct.intersection(pool)) / len(correct))
     report = {
+        "heading_input": headings,
+        "exact_cosine_top50_in_hamming_top200_pct": round(100 * mean(recalled), 2),
         "strategy": strategy,
         "embedding": model.spec.model_dump(),
         "chunks": len(chunks),
@@ -120,7 +141,7 @@ def run(strategy: str) -> None:
     path = (
         OUT
         / "embeddings"
-        / f"{model.spec.provider}-{model.spec.passage_input}-{strategy}.json"
+        / f"{model.spec.provider}-{model.spec.passage_input}-{strategy}{'-headings' if headings else ''}.json"
     )
     write_report(path, report)
     print(path.name, summary, flush=True)
@@ -129,5 +150,6 @@ def run(strategy: str) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("strategy", choices=("fixed", "structure"))
+    parser.add_argument("--headings", action="store_true")
     args = parser.parse_args()
-    run(args.strategy)
+    run(args.strategy, args.headings)
