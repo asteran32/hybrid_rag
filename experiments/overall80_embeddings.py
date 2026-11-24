@@ -121,15 +121,19 @@ def run(strategy: str, headings=False) -> None:
         for a in ("lexical", "dense", "hybrid")
     }
     signs = vec > 0
-    recalled = []
+    recalled = {n: [] for n in (200, 400, 800)}
     for i in range(len(queries)):
         dist = np.count_nonzero(signs[len(queries) :] != signs[i], axis=1)
-        pool = np.argsort(dist, kind="stable")[:200]
+        ordered = np.argsort(dist, kind="stable")
         correct = set(np.argsort(-similarities[i], kind="stable")[:50])
-        recalled.append(len(correct.intersection(pool)) / len(correct))
+        for n, values in recalled.items():
+            values.append(len(correct.intersection(ordered[:n])) / len(correct))
     report = {
         "heading_input": headings,
-        "exact_cosine_top50_in_hamming_top200_pct": round(100 * mean(recalled), 2),
+        "exact_cosine_top50_in_hamming_pool_pct": {
+            n: round(100 * mean(v), 2) for n, v in recalled.items()
+        },
+        "exact_cosine_top50_in_hamming_top200_pct": round(100 * mean(recalled[200]), 2),
         "strategy": strategy,
         "embedding": model.spec.model_dump(),
         "chunks": len(chunks),

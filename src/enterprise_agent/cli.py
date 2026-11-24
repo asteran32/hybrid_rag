@@ -82,6 +82,18 @@ def parser() -> argparse.ArgumentParser:
     answer = commands.add_parser(
         "answer", help="generate an answer with verified source citations"
     )
+    answer.add_argument(
+        "--document-depth",
+        type=positive,
+        default=10,
+        help="parent documents to read with linked search (max 20)",
+    )
+    answer.add_argument(
+        "--context-chars",
+        type=positive,
+        default=12000,
+        help="source character budget for linked search (max 12000)",
+    )
     for command, method, top_k in ((search, "keyword", 10), (answer, "hybrid", 5)):
         command.add_argument("query")
         command.add_argument(
@@ -250,6 +262,11 @@ Query = TypeVar("Query", bound=SearchRequest)
 
 def read_query(args: argparse.Namespace, schema: type[Query]) -> Query:
     return schema(
+        **(
+            {"document_depth": args.document_depth, "context_chars": args.context_chars}
+            if schema is AnswerRequest
+            else {}
+        ),
         question=args.query,
         method=args.method,
         top_k=args.top_k,

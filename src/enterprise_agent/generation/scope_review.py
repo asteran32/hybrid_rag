@@ -1,5 +1,6 @@
 """Adjudicate NLI counterexamples only when verbatim passages establish different scopes."""
 
+import re
 from collections.abc import Callable
 from typing import Literal
 
@@ -50,6 +51,7 @@ def candidates(
     original: AnswerDraft,
     passages: dict[str, Passage],
     checks: list[ClaimCheck],
+    question: str = "",
 ):
     declared = {frozenset((p.left.root, p.right.root)) for p in original.conflicts}
     result = []
@@ -76,6 +78,13 @@ def candidates(
                 {
                     "pair": index,
                     "claims": claims,
+                    "requires_current": bool(
+                        re.search(
+                            r"\b(?:currently|current|latest|most recent|as of|today)\b|현재|최신",
+                            question,
+                            re.IGNORECASE,
+                        )
+                    ),
                     "left": excerpt(passages[l]),
                     "right": excerpt(passages[r]),
                 }
@@ -94,8 +103,17 @@ def accept_votes(
     for vote in votes.decisions:
         row = indexed.get(vote.pair)
         left, right = vote.left_scope.strip(), vote.right_scope.strip()
+        chronology = (
+            r"\b(?:20\d{2}|version|v\d+|previous|former|latest|current|old|new)\b"
+        )
+        compares_versions = (
+            row
+            and row.get("requires_current")
+            and any(re.search(chronology, x, re.IGNORECASE) for x in (left, right))
+        )
         if (
             row
+            and not compares_versions
             and counts.count(vote.pair) == 1
             and vote.relation == "different_scope"
             and len(left) >= 3

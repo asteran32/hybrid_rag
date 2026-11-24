@@ -2,10 +2,11 @@
 
 import json
 from collections import Counter
+from functools import lru_cache
 from statistics import mean
 
 import numpy as np
-from overall80_development import HERE, OUT, dev_questions, read
+from overall80_development import BENCH, HERE, OUT, dev_questions, read
 
 from enterprise_agent.evaluation.runner import write_report
 
@@ -22,6 +23,29 @@ def paired(a, b):
         "difference": round(float(diffs.mean()), 2),
         "paired_95": [round(float(n), 2) for n in np.quantile(draws, [0.025, 0.975])],
     }
+
+
+@lru_cache(maxsize=256)
+def original_chunks(did, path):
+    from enterprise_agent.ingestion.chunking import chunk_document
+    from enterprise_agent.models import ChunkSettings
+    from enterprise_agent.storage.corpus import read_source
+
+    doc, _ = read_source((BENCH / "generated_data/sources").resolve(), path, did)
+    return doc.content, {
+        c.chunk_id: c for c in chunk_document(doc, ChunkSettings(strategy="structure"))
+    }
+
+
+def exact_citation(c):
+    text, chunks = original_chunks(c["document_id"], c["source_path"])
+    chunk = chunks.get(c["chunk_id"])
+    start, end = c["start_offset"], c["end_offset"]
+    return bool(
+        chunk
+        and chunk.start_offset <= start < end <= chunk.end_offset
+        and text[start:end] == c["quote"]
+    )
 
 
 def costs():
@@ -121,11 +145,33 @@ def summarize():
             for claim in case["response"]["claims"]
             for c in claim["citations"]
         ]
+        citations += [
+            side
+            for case in cases
+            for dispute in case["response"]["conflicts"]
+            for side in (dispute["left"], dispute["right"])
+        ]
+        exact = sum(exact_citation(c) for c in citations)
+        if exact != len(citations):
+            raise ValueError(
+                f"citation no longer agrees with immutable original source in {key}"
+            )
+        unknown = [
+            (r, c)
+            for r, c in zip(qs, cases, strict=True)
+            if r["question_type"] == "info_not_found"
+        ]
         operations[key] = {
             "p50_seconds": round(float(np.median(times)), 2),
             "p95_seconds": round(float(np.percentile(times, 95)), 2),
             "answer_status": dict(Counter(r["response"]["status"] for r in cases)),
-            "claim_citations": len(citations),
+            "citations_including_disputes": len(citations),
+            "exact_citations": exact,
+            "correct_info_not_found": sum(r["answer_correct"] for r, c in unknown),
+            "info_not_found_total": len(unknown),
+            "mean_additional_queries": round(
+                mean(c.get("additional_queries", 0) for c in cases), 2
+            ),
             "mean_submitted_documents": round(
                 mean(len(r["document_ids"]) for r in cases), 2
             ),

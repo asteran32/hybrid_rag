@@ -52,6 +52,8 @@ class SearchRequest(BaseModel):
 
 
 class AnswerRequest(SearchRequest):
+    document_depth: int = Field(default=10, ge=1, le=20)
+    context_chars: int = Field(default=12000, ge=1, le=12000)
     top_k: int = Field(default=5, ge=1, le=20)
 
 
@@ -130,6 +132,22 @@ class GroundedAnswer(BaseModel):
             ("[inference] " if claim.kind == "inference" else "") + claim.text
             for claim in self.claims
         ]
+        return "\n".join(lines) or None
+
+
+class DisputedAnswer(GroundedAnswer):
+    """Render each verified side so a plain-text consumer can see the disagreement."""
+
+    @computed_field
+    @property
+    def answer(self) -> str | None:
+        lines = [super().answer] if super().answer else []
+        for conflict in self.conflicts:
+            left, right = conflict.left, conflict.right
+            lines.append(
+                f"Unresolved conflict. {left.title or left.document_id} reports “{left.quote}” "
+                f"while {right.title or right.document_id} reports “{right.quote}”."
+            )
         return "\n".join(lines) or None
 
 

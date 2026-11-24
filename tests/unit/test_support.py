@@ -272,3 +272,54 @@ def test_mapped_quote_preserves_sentence_negation_during_verification():
     )
     assert not result.claims
     assert any("It is false that the vault is open." in p for p, _ in pairs_seen)
+
+
+def test_current_version_question_keeps_temporal_disagreement():
+    from enterprise_agent.generation.contracts import DisputedAnswer
+    from enterprise_agent.generation.scope_review import Votes, accept_votes
+
+    draft = AnswerDraft(
+        coverage="partial", claims=[], conflicts=[{"left": "A", "right": "B"}]
+    )
+    cases = [
+        {
+            "pair": 0,
+            "left": "2025 baseline",
+            "right": "2026 revision",
+            "requires_current": True,
+        }
+    ]
+    votes = Votes(
+        decisions=[
+            {
+                "pair": 0,
+                "relation": "different_scope",
+                "left_scope": "2025 baseline",
+                "right_scope": "2026 revision",
+            }
+        ]
+    )
+    assert accept_votes(draft, cases, votes)[0].conflicts
+
+    def citation(d, title, quote):
+        return {
+            "document_id": d,
+            "chunk_id": d + ":0",
+            "source_path": d,
+            "source_type": "jira",
+            "title": title,
+            "start_offset": 0,
+            "end_offset": len(quote),
+            "quote": quote,
+        }
+
+    grounded = DisputedAnswer(
+        status="partial",
+        conflicts=[
+            {
+                "left": citation("dsid_a", "Old", "Limit 3"),
+                "right": citation("dsid_b", "New", "Limit 7"),
+            }
+        ],
+    )
+    assert "Limit 3" in grounded.answer and "Limit 7" in grounded.model_dump()["answer"]

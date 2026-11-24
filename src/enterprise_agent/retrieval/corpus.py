@@ -11,6 +11,10 @@ from enterprise_agent.storage.corpus_search import CorpusStore
 from enterprise_agent.storage.corpus_vectors import CorpusDense, vectors
 
 
+def dense_pool(depth: int) -> int:
+    return min(depth * 16, 1000)
+
+
 def overlap(tokens: set[str], content: str) -> float:
     found = Counter(terms(content))
     return sum(1 + min(found[t] - 1, 3) * 0.12 for t in tokens.intersection(found))
@@ -73,7 +77,7 @@ class CorpusRetriever:
         lex = self.store.lexical(query, depth, filters)
         provider = self.dense.provider
         question = vectors(provider, [query])
-        ann = self.dense.candidates(question, min(depth * 4, 1000), filters)
+        ann = self.dense.candidates(question, dense_pool(depth), filters)
         ids = list(dict.fromkeys([n for n, _ in lex] + [r["row_id"] for r in ann]))
         docs = {}
         children = {}
@@ -85,12 +89,15 @@ class CorpusRetriever:
                 children[n] = list(self.store.children(doc))
         pairs = [(r["row_id"], r["position"]) for r in ann if r["row_id"] in docs]
         if pairs:
-            matrix = vectors(
-                provider,
+            inputs = [
+                provider.spec.passage(docs[n].title, children[n][j].content)
+                for n, j in pairs
+            ]
+            matrix = np.concatenate(
                 [
-                    provider.spec.passage(docs[n].title, children[n][j].content)
-                    for n, j in pairs
-                ],
+                    vectors(provider, inputs[i : i + 96])
+                    for i in range(0, len(inputs), 96)
+                ]
             )
             sim = (matrix @ question[0]) / (
                 np.maximum(np.linalg.norm(matrix, axis=1), 1e-12)

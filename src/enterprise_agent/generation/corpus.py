@@ -57,13 +57,15 @@ def answer_corpus(
     store: CorpusStore,
     dense: CorpusDense | None,
     *,
-    depth=10,
-    char_budget=12000,
+    depth=None,
+    char_budget=None,
     follow_links=True,
     detailed=True,
     adjudicate=True,
     rerank=True,
 ) -> CorpusAnswer:
+    depth = request.document_depth if depth is None else depth
+    char_budget = request.context_chars if char_budget is None else char_budget
     audit = VerificationAudit()
     ids = []
     context = RankedContext({}, [], 0)

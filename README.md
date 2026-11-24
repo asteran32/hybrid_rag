@@ -10,6 +10,31 @@
 
 후속 실험에서는 같은 검증기를 사용하고 상위 3문서 본문에서 답변 근거를 재정렬했습니다. 같은 30문항에서 두 방식의 답변을 다시 생성한 결과, 기존 청크 앞부분 방식의 Overall은 16.67점, 본문 재정렬 방식은 30.28점이었습니다. [본문 구간 재정렬 실험](experiments/document-passages30.md) · [Overall 80점 목표와 단계별 실험 계획](experiments/overall80-plan.md)
 
+
+## 전체 코퍼스 Hybrid RAG
+
+로컬 EnterpriseRAG-Bench의 문서 511,958개를 대상으로 검색할 수 있습니다. `corpus-keyword`는 제목과 본문의 BM25, `corpus-hybrid`는 BM25와 벡터 검색을 사용합니다. `linked`는 후보 문서를 다시 순위화하고 같은 절의 이웃과 명시적으로 연결된 원문을 읽습니다. `linked-mapped`는 추가 모델 호출로 항목별 근거를 추출하고 누락 항목을 검색하는 실험 방식입니다. [코퍼스, 모델별 비교와 공식 채점 결과](experiments/overall80-rollout.md)
+
+pgvector를 설치한 별도 PostgreSQL 데이터베이스에서 다음 명령으로 전체 색인을 구축합니다. 같은 스냅샷에서는 완료된 배치부터 이어집니다. `CORPUS_DATASET`은 색인에 사용한 원본 체크아웃을 가리켜야 합니다.
+
+```bash
+export DATABASE_URL=postgresql:///enterprise_rag_full80
+export CORPUS_DATASET="$PWD/EnterpriseRAG-Bench"
+export EMBEDDING_PROVIDER=model2vec EMBEDDING_INPUT=title_body
+.venv/bin/enterprise-agent build-corpus --input "$CORPUS_DATASET"
+.venv/bin/enterprise-agent build-corpus-links --input "$CORPUS_DATASET"
+.venv/bin/enterprise-agent build-corpus-vectors --input "$CORPUS_DATASET"
+```
+
+다음 예시는 접근 범위가 Jira와 Slack으로 설정된 인스턴스에서 원문을 검색하고 답변을 생성합니다. OpenAI 답변을 실행하려면 로컬 환경에 `OPENAI_API_KEY`가 있어야 합니다. 같은 검색 방식과 문서 깊이·본문 예산을 HTTP `POST /answer`에도 지정할 수 있습니다.
+
+```bash
+export ANSWER_ACCESS_SCOPE='{"source_types":["jira","slack"]}'
+export ANSWER_PROVIDER=openai ANSWER_MODEL=gpt-5.4-mini-2026-03-17
+.venv/bin/enterprise-agent search "What is the rollback procedure?" --method linked --top-k 5
+.venv/bin/enterprise-agent answer "What is the rollback procedure?" --method linked --document-depth 10 --context-chars 12000
+```
+
 ## Overview
 
 **Enterprise Knowledge Agent**는 기업의 여러 내부 데이터 소스에 흩어진 지식을 검색하고, 근거 문서를 확인한 뒤, **출처가 명확한 답변**을 제공하기 위한 프로젝트입니다. [EnterpriseRAG-Bench](https://github.com/onyx-dot-app/EnterpriseRAG-Bench)의 합성 기업 데이터로 일반 RAG와 Agentic Retrieval을 비교·평가합니다.

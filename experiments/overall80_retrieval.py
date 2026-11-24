@@ -9,7 +9,7 @@ from enterprise_agent.evaluation.runner import write_report
 from enterprise_agent.generation.corpus import configured_corpus
 from enterprise_agent.ingestion.loader import SOURCES
 from enterprise_agent.models import AnswerScope, SearchFilter
-from enterprise_agent.retrieval.corpus import CorpusRetriever
+from enterprise_agent.retrieval.corpus import CorpusRetriever, dense_pool
 from enterprise_agent.retrieval.linked import (
     rerank_documents,
     resolve_reference,
@@ -100,8 +100,8 @@ def evaluate():
                 }
             query = vectors(dense.provider, [text])
             # HNSW candidate recall at identical Hamming distance: include all ties at the exact cutoff.
-            approx = dense.candidates(query, 200, filters)
-            exact = dense.candidates(query, 200, filters, exact=True)
+            approx = dense.candidates(query, dense_pool(50), filters)
+            exact = dense.candidates(query, dense_pool(50), filters, exact=True)
             cutoff = exact[-1]["distance"] if exact else 0
             row = {
                 "id": qid,

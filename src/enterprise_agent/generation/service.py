@@ -7,6 +7,7 @@ from enterprise_agent.generation.contracts import (
     AnswerRequest,
     Claim,
     Conflict,
+    DisputedAnswer,
     Generation,
     GroundedAnswer,
     Limitation,
@@ -210,7 +211,7 @@ def answer_from_passages(
         )
         if judge_scope and draft.conflicts:
             pairs = scope_review.candidates(
-                draft, generated.outcome, passages, audit.checks
+                draft, generated.outcome, passages, audit.checks, question
             )
             if pairs:
                 fresh = store.load_evidence(chunk_ids, filters)
@@ -276,6 +277,10 @@ def answer_from_passages(
         else {}
     )
     answer = finalize(generated, passages, current, tuple(issues), independent)
+    if judge_scope and answer.conflicts:
+        answer = DisputedAnswer(
+            **answer.model_dump(exclude={"answer", "status"}), status="partial"
+        )
     if audit.repair:
         answer.repair_generation = audit.repair.info
     return answer
