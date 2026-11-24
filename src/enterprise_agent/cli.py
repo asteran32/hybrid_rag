@@ -46,6 +46,14 @@ def parser() -> argparse.ArgumentParser:
         help="index a complete benchmark checkout by title and body with BM25",
     )
     corpus.add_argument("--input", type=Path, required=True)
+    dense_corpus = commands.add_parser(
+        "build-corpus-vectors",
+        help="embed every source child and build its Hamming HNSW index",
+    )
+    dense_corpus.add_argument("--input", type=Path, required=True)
+    dense_corpus.add_argument(
+        "--chunk-strategy", choices=("fixed", "structure"), default="structure"
+    )
     load = commands.add_parser("ingest")
     load.add_argument("--input", required=True, type=Path)
     load.add_argument("--source-type", choices=SOURCES)
@@ -53,6 +61,9 @@ def parser() -> argparse.ArgumentParser:
     scope.add_argument("--limit", type=positive, default=100)
     scope.add_argument("--all-documents", action="store_true")
     load.add_argument("--chunk-size", type=positive, default=1200)
+    load.add_argument(
+        "--chunk-strategy", choices=("fixed", "structure"), default="fixed"
+    )
     load.add_argument("--overlap", type=int, default=160)
     load.add_argument("--batch-size", type=positive, default=32)
     load.add_argument("--lexical-index", action="store_true")
@@ -70,7 +81,15 @@ def parser() -> argparse.ArgumentParser:
         command.add_argument("query")
         command.add_argument(
             "--method",
-            choices=("keyword", "dense", "hybrid", "agentic"),
+            choices=(
+                "keyword",
+                "dense",
+                "hybrid",
+                "agentic",
+                "corpus-keyword",
+                "corpus-hybrid",
+                "linked",
+            ),
             default=method,
         )
         command.add_argument("--top-k", type=positive, default=top_k)
@@ -183,6 +202,24 @@ def search(db: psycopg.Connection, args: argparse.Namespace) -> None:
     filters = SearchFilter(
         source_type=args.source_type, metadata=json.loads(args.metadata)
     )
+    if args.method in {"corpus-keyword", "corpus-hybrid", "linked"}:
+        from enterprise_agent.generation.corpus import configured_corpus
+        from enterprise_agent.retrieval.corpus import CorpusKeyword, CorpusRetriever
+
+        filters.scope = configured_scope()
+        store, dense = configured_corpus(
+            db, keyword_only=args.method == "corpus-keyword"
+        )
+        retriever = (
+            CorpusKeyword(store)
+            if dense is None
+            else CorpusRetriever(
+                store, dense, candidates=args.candidates, constant=args.rrf_constant
+            )
+        )
+        hits = retriever.search(args.query, args.top_k, filters)
+        print(json.dumps([h.model_dump() for h in hits], ensure_ascii=False, indent=2))
+        return
     retriever = build_retriever(
         SearchStore(db),
         args.method,
@@ -220,8 +257,26 @@ def main() -> int:
                 from enterprise_agent.storage.corpus import build_corpus
 
                 print(json.dumps(build_corpus(db, args.input), indent=2))
+            elif args.command == "build-corpus-vectors":
+                from enterprise_agent.storage.corpus_vectors import build_vectors
+
+                print(
+                    json.dumps(
+                        build_vectors(
+                            db,
+                            args.input,
+                            configured_embedder(default_input="title_body"),
+                            ChunkSettings(strategy=args.chunk_strategy),
+                        ),
+                        indent=2,
+                    )
+                )
             elif args.command == "ingest":
-                settings = ChunkSettings(size=args.chunk_size, overlap=args.overlap)
+                settings = ChunkSettings(
+                    size=args.chunk_size,
+                    overlap=args.overlap,
+                    strategy=args.chunk_strategy,
+                )
                 stats = ingest(
                     db,
                     load_documents(args.input, args.source_type),

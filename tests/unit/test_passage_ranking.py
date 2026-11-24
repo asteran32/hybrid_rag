@@ -209,3 +209,77 @@ def test_model_cache_error_is_safe_to_report_and_empty_candidates_need_no_model(
     with pytest.raises(reranking.RerankingUnavailable, match="cache") as exc:
         reranking.score_passages("Question", ["A.", "B."])
     assert "private path" not in str(exc.value)
+
+
+def test_linked_context_reads_neighbor_and_exact_reference_once():
+    from enterprise_agent.ingestion.chunking import chunk_document
+    from enterprise_agent.models import (
+        ChunkSettings,
+        Document,
+        EvidenceChunk,
+        SearchFilter,
+        SearchHit,
+    )
+    from enterprise_agent.retrieval.linked import select_linked_passages
+
+    docs = {}
+    for did, text in (
+        (
+            "dsid_a",
+            "# Recovery\nStart recovery using OPS-123.\nThe deadline is Friday.",
+        ),
+        (
+            "dsid_b",
+            "# Procedure\nFriday recovery requires approval from the service owner.",
+        ),
+    ):
+        doc = Document(
+            document_id=did,
+            source_type="jira",
+            source_path=did,
+            title=did,
+            content=text,
+        )
+        for c in chunk_document(
+            doc, ChunkSettings(size=42, overlap=4, strategy="structure")
+        ):
+            docs[c.chunk_id] = EvidenceChunk(
+                **c.model_dump(), source_type="jira", source_path=did, title=did
+            )
+
+    class Store:
+        def load_document_evidence(self, ids, filters):
+            return {k: v for k, v in docs.items() if v.document_id in ids}
+
+        def load_evidence(self, ids, filters):
+            return {k: docs[k] for k in ids}
+
+    first = next(c for c in docs.values() if "OPS-123" in c.content)
+    hit = SearchHit(
+        **first.model_dump(),
+        metadata={},
+        rank=1,
+        score=1,
+        component_ranks={"keyword": 1},
+    )
+    calls = []
+
+    def follow(ref, filters):
+        calls.append(ref)
+        return "dsid_b"
+
+    result = select_linked_passages(
+        "When and who approves recovery?",
+        [hit],
+        Store(),
+        SearchFilter(),
+        1000,
+        follow=follow,
+        score=lambda q, spans: [1.0] * len(spans),
+    )
+    assert calls == ["OPS-123"] and result.expanded_document_ids == ["dsid_a", "dsid_b"]
+    assert any("approval" in p.text for p in result.passages.values())
+    assert all(
+        p.chunk.content[p.chunk_offset : p.chunk_offset + len(p.text)] == p.text
+        for p in result.passages.values()
+    )

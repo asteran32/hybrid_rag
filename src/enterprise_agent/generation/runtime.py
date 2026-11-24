@@ -11,7 +11,7 @@ from enterprise_agent.generation.contracts import (
     GroundedAnswer,
 )
 from enterprise_agent.generation.service import answer_question
-from enterprise_agent.models import AnswerScope
+from enterprise_agent.models import AnswerScope, SearchFilter
 from enterprise_agent.retrieval.service import build_retriever
 from enterprise_agent.storage.search import SearchStore
 from enterprise_agent.validation.entailment import classify_local
@@ -37,6 +37,17 @@ def run_answer(db: Connection, request: AnswerRequest) -> GroundedAnswer:
         )
     if not scope.allows_source(request.source_type):
         return GroundedAnswer(status="abstained", limitations=["insufficient_evidence"])
+    if request.method in {"corpus-keyword", "corpus-hybrid", "linked"}:
+        from enterprise_agent.generation.corpus import answer_corpus, configured_corpus
+
+        filters = SearchFilter(
+            scope=scope, source_type=request.source_type, metadata=request.metadata
+        )
+        return answer_corpus(
+            request,
+            filters,
+            *configured_corpus(db, keyword_only=request.method == "corpus-keyword"),
+        ).response
     store = SearchStore(db)
     retriever = build_retriever(
         store,
