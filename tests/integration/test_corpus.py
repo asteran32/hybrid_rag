@@ -56,3 +56,62 @@ def test_snapshot_indexes_all_sources_and_resumes(db, tmp_path, monkeypatch):
     assert set(terms("PLAT-123")) == {"plat-123", "plat", "123"}
     with pytest.raises(ValueError):
         read_source(root, "../secret", "dsid_a")
+
+
+def test_dense_snapshot_and_authorized_source_recheck(db, tmp_path, embedder):
+    from enterprise_agent.models import AnswerScope, ChunkSettings, SearchFilter
+    from enterprise_agent.retrieval.passages import EvidenceChangedDuringRanking
+    from enterprise_agent.storage.corpus_search import CorpusStore
+    from enterprise_agent.storage.corpus_vectors import (
+        CorpusDense,
+        build_vectors,
+        vectors,
+    )
+
+    root = tmp_path / "generated_data"
+    ids = {}
+    for name, body in (
+        ("slack", "recovery costs 10 dollars"),
+        ("jira", "recovery costs 50 dollars"),
+    ):
+        did = "dsid_" + name
+        rel = name + "/record.json"
+        f = root / "sources" / rel
+        f.parent.mkdir(parents=True)
+        f.write_text(
+            json.dumps(
+                {
+                    "dataset_doc_uuid": did,
+                    "title": "Recovery",
+                    "body": body,
+                    "team": "ops",
+                }
+            )
+        )
+        ids[did] = rel
+    (root / "uuid_index.json").write_text(json.dumps(ids))
+    build_corpus(db, tmp_path)
+    settings = ChunkSettings(strategy="structure")
+    state = build_vectors(db, tmp_path, embedder, settings, batch_docs=1)
+    assert state["ready"] and state["children"] == 2
+    assert build_vectors(db, tmp_path, embedder, settings) == state
+    store = CorpusStore(db, tmp_path, settings)
+    scope = SearchFilter(
+        scope=AnswerScope(source_types=("jira",)), metadata={"team": "ops"}
+    )
+    assert len(store.lexical("recovery", 10, scope)) == 1
+    assert not store.lexical(
+        "recovery", 5, SearchFilter(scope=AnswerScope(source_types=()))
+    )
+    assert not store.lexical(
+        "recovery", 5, scope.model_copy(update={"metadata": {"team": "sales"}})
+    )
+    dense = CorpusDense(store, embedder)
+    hits = dense.candidates(vectors(embedder, ["recovery"]), 10, scope)
+    assert len(hits) == 1 and hits[0]["position"] == 0
+    chunks = store.load_document_evidence(list(ids), scope)
+    assert {c.document_id for c in chunks.values()} == {"dsid_jira"}
+    path = root / "sources" / ids["dsid_jira"]
+    path.write_text(path.read_text().replace("50 dollars", "99 dollars"))
+    with pytest.raises(EvidenceChangedDuringRanking):
+        store.load_evidence(list(chunks), scope)

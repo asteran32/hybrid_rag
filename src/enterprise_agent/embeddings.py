@@ -231,11 +231,13 @@ class BGEEmbeddings:
         return result
 
 
-def configured_embedder() -> Embedder:
+def configured_embedder(
+    *, default_input: Literal["body", "title_body"] = "body"
+) -> Embedder:
     name = os.getenv("EMBEDDING_PROVIDER", "model2vec")
     if name not in {"openai", "model2vec", "bge"}:
         raise ValueError(f"unknown embedding provider: {name}")
-    passage_input = os.getenv("EMBEDDING_INPUT") or "body"
+    passage_input = os.getenv("EMBEDDING_INPUT") or default_input
     if name == "bge":
         return BGEEmbeddings(
             ModelSpec(
