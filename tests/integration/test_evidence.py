@@ -42,9 +42,18 @@ def test_document_scope_applies_before_ranking_and_again_at_evidence_lookup(
         ):
             assert retriever.search("receipts", 1, denied) == []
             assert store.load_evidence(all_ids, denied) == {}
+            assert store.load_document_evidence([second.document_id], denied) == {}
     evidence = store.load_evidence([*all_ids, "missing"], scope)
     assert list(evidence) == [best.chunk_id]
     assert evidence[best.chunk_id].content == second.content
+    assert (
+        store.load_document_evidence(
+            [documents[0].document_id, second.document_id], scope
+        )
+        == evidence
+    )
+    with pytest.raises(ValueError, match="scope"):
+        store.load_document_evidence([second.document_id], SearchFilter())
     with pytest.raises(ValueError, match="scope"):
         store.load_evidence(all_ids, SearchFilter())
     db.execute(
@@ -52,3 +61,4 @@ def test_document_scope_applies_before_ranking_and_again_at_evidence_lookup(
         (second.document_id,),
     )
     assert store.load_evidence(all_ids, scope) == {}
+    assert store.load_document_evidence([second.document_id], scope) == {}

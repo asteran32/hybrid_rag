@@ -1,4 +1,5 @@
 import re
+from typing import Literal
 
 from psycopg import Connection
 from psycopg.types.json import Jsonb
@@ -50,20 +51,34 @@ class SearchStore:
         self, chunk_ids: list[str], filters: SearchFilter
     ) -> dict[str, EvidenceChunk]:
         """Load only authorized chunks whose saved span still matches the parent text."""
+        return self._evidence_by("chunk_id", chunk_ids, filters)
+
+    def load_document_evidence(
+        self, document_ids: list[str], filters: SearchFilter
+    ) -> dict[str, EvidenceChunk]:
+        """Read all canonical chunks in the authorized parent documents."""
+        return self._evidence_by("document_id", document_ids, filters)
+
+    def _evidence_by(
+        self,
+        column: Literal["chunk_id", "document_id"],
+        ids: list[str],
+        filters: SearchFilter,
+    ) -> dict[str, EvidenceChunk]:
         if filters.scope is None:
             raise ValueError("answer evidence requires an access scope")
-        if not chunk_ids:
+        if not ids:
             return {}
         where, params = _filters(filters)
         rows = self._execute(
             f"""
             SELECT {self.evidence_projection} FROM chunks c JOIN documents d USING(document_id)
-            WHERE c.chunk_id = ANY(%s::text[]) {where}
+            WHERE c.{column} = ANY(%s::text[]) {where}
               AND c.start_offset >= 0 AND c.end_offset <= char_length(d.content)
               AND c.content = substring(d.content FROM c.start_offset + 1
                                         FOR c.end_offset - c.start_offset)
             """,
-            [chunk_ids, *params],
+            [ids, *params],
         )
         return {row["chunk_id"]: self.evidence_model(**row) for row in rows}
 
