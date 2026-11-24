@@ -476,3 +476,34 @@ def test_global_followup_preserves_a_confirmed_local_quote(monkeypatch):
     )
     assert queries == 1 and result.reread_facets == ("duration",)
     assert [p.text for p in result.passages.values()] == [local.text, new.text]
+
+
+def test_duration_reread_checks_the_requested_subject_and_skips_owner_questions():
+    from enterprise_agent.retrieval.passages import _sections
+    from enterprise_agent.retrieval.reread import reread_passages
+
+    text = "Backups are retained for 7 days.\nAudit logs are kept for 90 days."
+    documents = {"dsid_terms": list(_sections(chunks("terms", text, size=200)))}
+
+    def score(question, texts):
+        assert len(texts) == 1 and "Audit logs" in texts[0]
+        return [2.0]
+
+    result, facets, _ = reread_passages(
+        "What is the minimum audit log retention period?",
+        {},
+        documents,
+        {},
+        1000,
+        score,
+    )
+    assert [p.text for p in result.values()] == ["Audit logs are kept for 90 days."]
+    assert facets == ("duration",)
+    assert reread_passages(
+        "Who signs off on latency regressions?",
+        {},
+        documents,
+        {},
+        1000,
+        lambda *_: pytest.fail("question asks for an owner"),
+    ) == ({}, (), 0)

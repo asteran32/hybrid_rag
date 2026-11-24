@@ -15,7 +15,8 @@ REQUESTS = {
     "duration": re.compile(
         r"\b(?:how (?:long|soon|quickly|often)|how (?:many|much) (?:seconds?|minutes?|hours?|days?|time)"
         r"|(?:restore|recovery|response|wait|turnaround|retention) (?:time|period)"
-        r"|time (?:window|limit)|duration|latency|frequency)\b",
+        r"|time (?:window|limit)|(?:what|which|give|specify|report)\s+(?:[\w-]+\s+){0,6}"
+        r"(?:duration|latency|frequency))\b",
         re.IGNORECASE,
     ),
     "condition": re.compile(
@@ -45,6 +46,37 @@ ACTION = re.compile(
 )
 WINDOW_CHARS = 640
 PER_DOCUMENT = 24
+MEASURE = re.compile(r"\b(?:retention|latency|duration|frequency)\b", re.IGNORECASE)
+MODIFIERS = frozenset(
+    [
+        "minimum",
+        "maximum",
+        "typical",
+        "usual",
+        "normal",
+        "average",
+        "expected",
+        "estimated",
+        "required",
+        "stated",
+        "target",
+        "recommended",
+    ]
+)
+
+
+def _duration_subject(question: str) -> set[str]:
+    """Keep an explicit measurement subject such as 'audit log' in 'audit log retention'."""
+    measures = list(MEASURE.finditer(question))
+    if len(measures) != 1:
+        return set()
+    before = re.search(r"(?:\b[\w-]+\s+){1,2}$", question[: measures[0].start()])
+    result = set()
+    for word in reversed(before.group().lower().split() if before else []):
+        if word in MODIFIERS or not list(terms(word)):
+            break
+        result.update(t.removesuffix("s") for t in terms(word))
+    return result
 
 
 @dataclass(frozen=True)
@@ -136,6 +168,7 @@ def reread_passages(
         return passages, (), 0
 
     query = set(terms(question))
+    subject = _duration_subject(question) if "duration" in facets else set()
     choices = []
     for facet in facets:
         for doc_id, sections in documents.items():
@@ -155,6 +188,11 @@ def reread_passages(
                     c.row.section.origin + c.row.end,
                 ): c
                 for c in options
+                if facet != "duration"
+                or not subject
+                or subject.issubset(
+                    t.removesuffix("s") for t in terms(c.ranking_text())
+                )
             }
             ranked = sorted(
                 distinct.values(),
