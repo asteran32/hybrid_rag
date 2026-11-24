@@ -86,6 +86,52 @@ def costs():
     }
 
 
+def partial_development(base=OUT):
+    from overall80_score import cached_verdict
+
+    partial = {}
+    questions = dev_questions()
+    for arm in (
+        "full-bm25",
+        "full-control",
+        "linked-10",
+        "mapped-10",
+        "linked-20",
+        "linked-phrase",
+    ):
+        if (base / f"{arm}-30-scores.json").exists():
+            continue
+        answered = []
+        scored = []
+        for q in questions:
+            qid = q["question_id"]
+            path = base / arm / (qid + ".json")
+            if not path.exists():
+                continue
+            case = read(path)
+            answered.append(qid)
+            if (
+                cached_verdict(q, case["document_ids"], case["response"]["answer"])
+                is not None
+            ):
+                scored.append(qid)
+        missing = sorted(
+            f.stem
+            for f in (base / "missing-requests" / arm).glob("qst_*.json")
+            if f.stem not in answered
+        )
+        if answered or missing:
+            partial[arm] = {
+                "offline_missing": len(missing),
+                "target": len(questions),
+                "generated": len(answered),
+                "judged": len(scored),
+                "generated_ids": answered,
+                "judged_ids": scored,
+            }
+    return partial
+
+
 def summarize():
     scores = {}
     details = {}
@@ -149,10 +195,11 @@ def summarize():
             "mapped-10",
             "full-control",
             "full-bm25",
+            "full-bm25-legacy",
         }:
             continue
         cases = [read(OUT / arm / (r["question_id"] + ".json")) for r in qs]
-        times = [r["seconds"] for r in cases]
+        times = [r["seconds"] for r in cases if not r.get("cached_only", False)]
         citations = [
             c
             for case in cases
@@ -202,8 +249,10 @@ def summarize():
             "workers": dict(
                 Counter(str(r.get("workers", "unrecorded")) for r in cases)
             ),
-            "p50_seconds": round(float(np.median(times)), 2),
-            "p95_seconds": round(float(np.percentile(times, 95)), 2),
+            "live_timing_count": len(times),
+            "offline_replays": len(cases) - len(times),
+            "p50_seconds": round(float(np.median(times)), 2) if times else None,
+            "p95_seconds": round(float(np.percentile(times, 95)), 2) if times else None,
             "answer_status": dict(Counter(r["response"]["status"] for r in cases)),
             "citations_including_disputes": len(citations),
             "exact_citations": exact,
@@ -224,6 +273,14 @@ def summarize():
         },
         "embeddings": embeddings,
         "official": scores,
+        "partial_development": partial_development(),
+        "development_before_stable_ties": partial_development(OUT / "pre-stable-ties"),
+        "phrase_context": read(OUT / "phrase-retrieval-dev.json")["summary"]
+        if (OUT / "phrase-retrieval-dev.json").exists()
+        else None,
+        "ann_document_comparison": read(OUT / "ann-quality-dev.json")["summary"]
+        if (OUT / "ann-quality-dev.json").exists()
+        else None,
         "paired": pairs,
         "operations": operations,
         "completed_usage": costs(),
@@ -243,9 +300,11 @@ def summarize():
         "fusion_settings": read(OUT / "fusion-dev.json")["settings"],
         "phrase_settings": read(OUT / "phrase-dev.json")["summary"],
         "reranker_comparison": {
-            k: v for k, v in read(OUT / "rerankers-dev.json").items() if k != "cases"
+            k: v
+            for k, v in read(OUT / "rerankers-paired-dev.json").items()
+            if k != "cases"
         }
-        if (OUT / "rerankers-dev.json").exists()
+        if (OUT / "rerankers-paired-dev.json").exists()
         else None,
         "full_retrieval": read(OUT / "retrieval-dev.json")["summary"]
         if (OUT / "retrieval-dev.json").exists()
@@ -255,7 +314,8 @@ def summarize():
 
 def render_results(report):
     labels = {
-        "full-bm25": "전체 BM25 + 기존 답변",
+        "full-bm25-legacy": "전체 BM25 + 기존 답변 (초기 실행)",
+        "full-bm25": "전체 BM25 + 기존 답변 (동점 순위 고정)",
         "full-control": "전체 하이브리드 + 기존 답변",
         "linked-10": "개선형 10문서 · 12,000자",
         "linked-20": "개선형 20문서 · 12,000자",
@@ -269,6 +329,47 @@ def render_results(report):
         "| 질문 | 검색·답변 구성 | Overall | 정답률 | 완전성 | 문서 Recall | 불필요 문서 평균 |",
         "|---|---|---:|---:|---:|---:|---:|",
     ]
+    comparison = report.get("reranker_comparison")
+    phrase = report.get("phrase_context")
+    exact = report.get("ann_document_comparison")
+    search_lines = []
+    if comparison and phrase:
+        mm, bge = comparison["summary"]["minilm"], comparison["summary"]["bge"]
+        search_lines.extend(
+            [
+                "## 본문을 읽기 직전의 재정렬 결과",
+                "",
+                f"모델 비교에는 개발 30문항의 질문·대표 구간 {comparison['same_query_passage_pairs']:,}쌍을 사용했다. 두 재정렬기의 입력과 순서가 일치하는지 문항별로 검사하고, 같은 후보에 적용했다. MiniLM과 BGE는 CPU 스레드를 2개씩 사용했다. 27개 정답 보유 문항의 문서 Recall은 아래와 같다. [동일 입력 대조 코드](overall80_rerankers.py) · [BGE 원 모델](https://huggingface.co/BAAI/bge-reranker-v2-m3) · [측정한 INT8 변환본](https://huggingface.co/onnx-community/bge-reranker-v2-m3-ONNX/tree/6f5ff65298512715a1e669753bc754d2bc8f367b)",
+                "",
+                "| 검색 후보와 재정렬기 | Recall@1 | @5 | @10 | @20 |",
+                "|---|---:|---:|---:|---:|",
+            ]
+        )
+        for label, row in (
+            ("가중 하이브리드 + MiniLM", mm),
+            ("같은 후보 + BGE", bge),
+            ("구문 보강 하이브리드 + MiniLM", phrase["ranked"]),
+        ):
+            search_lines.append(
+                f"| {label} | {row['1']:.2f}% | {row['5']:.2f}% | {row['10']:.2f}% | {row['20']:.2f}% |"
+            )
+        narrow, wide = phrase["10/12000/1"], phrase["20/12000/1"]
+        search_lines.extend(
+            [
+                "",
+                f"후보 문서 대표 구간의 순위를 매기는 데 문항당 평균 MiniLM은 {comparison['mean_minilm_seconds']:.2f}초, BGE는 {comparison['mean_bge_seconds']:.2f}초가 걸렸다. 구문 보강 후보에서 12,000자 예산으로 10문서와 20문서를 읽었을 때, 최종 구간에 포함된 정답 문서 비율은 각각 {narrow['document_recall']:.2f}%, {wide['document_recall']:.2f}%였다. 개발용 정답 근거 구간과의 중복은 각각 {narrow['reference_span_overlap_pct']:.2f}%, {wide['reference_span_overlap_pct']:.2f}%였다. [구문 보강 후 전체 검색 측정](results/overall80-rollout/phrase-retrieval-dev.json)",
+                "",
+            ]
+        )
+    if exact:
+        a, b = exact["hnsw"], exact["exact"]
+        search_lines.extend(
+            [
+                f"벡터 후보를 전체 273만 청크에서 전수 해밍 거리로 찾아도, BM25와 결합한 상위 1·5·10·20·50문서의 정답 적중 집합은 개발 27문항 모두에서 같았다. 상위 20문서 ID 자체의 평균 일치율은 {exact['cross_method']['20']['mean_candidate_id_overlap_pct']:.2f}%였다. 캐시가 준비된 같은 로컬 환경에서 전체 초기 검색의 지연 중앙값/p95는 HNSW {a['median_seconds']:.3f}/{a['p95_seconds']:.3f}초, 전수 해밍 검색 {b['median_seconds']:.3f}/{b['p95_seconds']:.3f}초였다. [원문 후보·질문 순서·지연 측정](overall80_ann.py)",
+                "",
+            ]
+        )
+    out = search_lines + out
     included = []
     for n, cohort in ((30, "개발 30"), (100, "사전 고정 100"), (500, "전체 500")):
         for name, label in labels.items():
@@ -288,13 +389,26 @@ def render_results(report):
                 "",
             ]
         )
+        if "full-bm25-30" in included and "full-bm25-legacy-30" in included:
+            x = report["operations"]["full-bm25-30"]
+            out.extend(
+                [
+                    f"BM25 기준선의 현재 구현을 재실행해 전체 30문항의 공식 점수를 검산했다. 원본에서 다시 확인한 인용은 {x['exact_citations']}/{x['citations_including_disputes']}개였다. 정보 없음 문항은 {x['info_not_found_total']}개 중 {x['correct_info_not_found']}개가 정답이었다.",
+                    "",
+                ]
+            )
         for key in included:
             n = key.rsplit("-", 1)[-1]
             if n not in {"100", "500"}:
                 continue
             x = report["operations"][key]
+            latency = (
+                f"온라인으로 실행한 {x['live_timing_count']}문항의 응답 지연 중앙값은 {x['p50_seconds']:.2f}초, p95는 {x['p95_seconds']:.2f}초였다."
+                if x["live_timing_count"]
+                else "모든 답변을 오프라인 재생하여 온라인 지연 측정값은 없다."
+            )
             out.append(
-                f"- {labels[key.rsplit('-', 1)[0]]} {n}문항에서 원본과 일치한 인용은 {x['exact_citations']}/{x['citations_including_disputes']}개였다. 전체 응답 지연 중앙값은 {x['p50_seconds']:.2f}초, p95는 {x['p95_seconds']:.2f}초였다. 정보 없음 문항은 {x['info_not_found_total']}개 중 {x['correct_info_not_found']}개가 정답이었다. 문항당 답변 모델 호출은 {x['mean_answer_model_calls']:.2f}회, 입력·출력 토큰은 각각 {x['mean_answer_input_tokens']:,}개와 {x['mean_answer_output_tokens']:,}개였다."
+                f"- {labels[key.rsplit('-', 1)[0]]} {n}문항에서 원본과 일치한 인용은 {x['exact_citations']}/{x['citations_including_disputes']}개였다. {latency} 정보 없음 문항은 {x['info_not_found_total']}개 중 {x['correct_info_not_found']}개가 정답이었다. 문항당 답변 모델 호출은 {x['mean_answer_model_calls']:.2f}회, 입력·출력 토큰은 각각 {x['mean_answer_input_tokens']:,}개와 {x['mean_answer_output_tokens']:,}개였다."
             )
         for key, stat in report["paired"].items():
             if "full-control-100" in key:
@@ -322,6 +436,20 @@ def render_results(report):
                     f"| {t} | {r['type_counts'][t]} | {v:.2f} |"
                     for t, v in r["by_type"].items()
                 )
+    if report["partial_development"]:
+        out.extend(
+            [
+                "",
+                "동점 처리 수정 후, 저장한 모델 응답만 허용해 각 조건을 재실행했다. 질문·모델·프롬프트·원문·순서가 모두 일치하는 응답만 재사용했다. 공식 심사를 재사용하려면 최종 답변과 제출 문서도 같아야 한다. 미완료 구성에는 개발 전체 Overall을 부여하지 않았다.",
+                "",
+                "| 현재 구성 (각 30문항) | 검증 완료 답변 | 동일 제출에 대한 공식 채점 | 추가 모델 응답 필요 확인 |",
+                "|---|---:|---:|---:|",
+            ]
+        )
+        for name, progress in report["partial_development"].items():
+            out.append(
+                f"| {labels[name]} | {progress['generated']} | {progress['judged']} | {progress['offline_missing']} |"
+            )
     u = report["completed_usage"]
     out.extend(
         [
