@@ -145,6 +145,23 @@ class FrozenSources:
         return {key: self.chunks[key] for key in ids if key in self.chunks}
 
 
+def frozen_passages(selected, names):
+    chunks = {}
+    for did in {p["document_id"] for p in selected.values()}:
+        doc, _ = read_source(
+            (BENCH / "generated_data/sources").resolve(), names[did], did
+        )
+        chunks.update({c.chunk_id: c for c in chunks_for(doc)})
+    passages = {}
+    for k, p in selected.items():
+        c = chunks[p["chunk_id"]]
+        pos = p["start_offset"] - c.start_offset
+        if pos < 0 or c.content[pos : pos + len(p["text"])] != p["text"]:
+            raise ValueError("diagnostic excerpt differs from original source")
+        passages[k] = Passage(k, c, p["text"], pos)
+    return passages, FrozenSources(chunks)
+
+
 def generate_case(
     row: dict, names: dict, arm: str, method=chat.generate, *, precompute=False
 ) -> None:
@@ -176,19 +193,7 @@ def generate_case(
     else:
         selected = previous["selected_passages"]
         docids = previous["document_ids"]
-    chunks = {}
-    for did in {p["document_id"] for p in selected.values()}:
-        doc, _ = read_source(
-            (BENCH / "generated_data/sources").resolve(), names[did], did
-        )
-        chunks.update({c.chunk_id: c for c in chunks_for(doc)})
-    passages = {}
-    for k, p in selected.items():
-        c = chunks[p["chunk_id"]]
-        pos = p["start_offset"] - c.start_offset
-        if pos < 0 or c.content[pos : pos + len(p["text"])] != p["text"]:
-            raise ValueError("diagnostic excerpt differs from original source")
-        passages[k] = Passage(k, c, p["text"], pos)
+    passages, store = frozen_passages(selected, names)
     audit = VerificationAudit()
     filters = SearchFilter(scope=AnswerScope(source_types=SOURCES))
     from enterprise_agent.generation.scope_review import scope_judge
@@ -232,7 +237,7 @@ def generate_case(
         row["question"],
         passages,
         filters,
-        FrozenSources(chunks),
+        store,
         generator,
         classify_local,
         include_titles=enhanced,

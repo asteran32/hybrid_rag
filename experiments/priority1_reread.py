@@ -32,7 +32,7 @@ from enterprise_agent.storage.db import connect
 from enterprise_agent.validation.entailment import classify_local
 
 
-def cached_answer(row, context, store, filters):
+def cached_answer(row, context, store, filters, *, preserve_facts=False):
     try:
         response = answer_from_passages(
             row["question"],
@@ -44,6 +44,7 @@ def cached_answer(row, context, store, filters):
             repair=chat.repair_claims,
             judge_scope=compatibility_judge,
             include_titles=True,
+            preserve_facts=preserve_facts,
         )
     except ModelResponseMissing:
         return {"status": "answer_cache_miss"}
@@ -106,7 +107,7 @@ def summarize(rows, arm):
     }
 
 
-def run(split: str):
+def run(split: str, *, preserve_facts: bool = False):
     ids = set(ids_for(split))
     questions = [
         q
@@ -176,8 +177,10 @@ def run(split: str):
             before["answer"] = cached_answer(q, base, store, filters)
             changed = base.passages != improved.passages
             after["answer"] = (
-                cached_answer(q, improved, store, filters)
-                if changed
+                cached_answer(
+                    q, improved, store, filters, preserve_facts=preserve_facts
+                )
+                if changed or preserve_facts
                 else before["answer"]
             )
             additions = [
@@ -238,10 +241,14 @@ def run(split: str):
         else None,
         "results": rows,
     }
-    write_report(HERE / f"priority1-reread-{split}.json", result)
+    name = "priority1-2" if preserve_facts else "priority1-reread"
+    result["preserve_facts"] = preserve_facts
+    write_report(HERE / f"{name}-{split}.json", result)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--split", choices=("dev", "holdout"), default="dev")
-    run(parser.parse_args().split)
+    parser.add_argument("--preserve-facts", action="store_true")
+    args = parser.parse_args()
+    run(args.split, preserve_facts=args.preserve_facts)

@@ -2,6 +2,7 @@
 
 import argparse
 import os
+from pathlib import Path
 from time import perf_counter
 
 from overall80_calls import ModelResponseMissing, cached_chat
@@ -28,7 +29,7 @@ def ids_for(split):
     ]
 
 
-def run(arm, split, workers=1, *, cached_only=False):
+def run(arm, split, workers=1, *, cached_only=False, subset=None):
     import json
     from concurrent.futures import ThreadPoolExecutor
     from contextlib import ExitStack
@@ -53,12 +54,18 @@ def run(arm, split, workers=1, *, cached_only=False):
         for r in map(json.loads, (BENCH / "questions.jsonl").read_text().splitlines())
     }
     ids = ids_for(split)
+    if subset is not None:
+        if not subset or len(set(subset)) != len(subset) or not set(subset) <= set(ids):
+            raise ValueError(
+                "select distinct question IDs belonging to the requested split"
+            )
+        ids = subset
     os.environ.update(ANSWER_PROVIDER="openai", ANSWER_MODEL=MODEL)
     keyword = arm == "full-bm25"
     enhanced = arm.startswith(("linked-", "mapped-"))
     method = (
         "linked-phrase"
-        if arm in {"linked-phrase", "linked-reread"}
+        if arm in {"linked-phrase", "linked-reread", "linked-reread-verified"}
         else "linked-mapped"
         if arm.startswith("mapped-")
         else "linked"
@@ -84,8 +91,10 @@ def run(arm, split, workers=1, *, cached_only=False):
         policy["fusion"] = fusion_options(True)
     if method == "linked-phrase":
         policy["phrase_candidates"] = 500
-    if arm == "linked-reread":
+    if arm in {"linked-reread", "linked-reread-verified"}:
         policy["passages"] = "linked-subject-reread-v1"
+    if arm == "linked-reread-verified":
+        policy["verifier"] = "unit-cited-facts-v1"
     dest = OUT / arm
     dest.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
@@ -130,7 +139,8 @@ def run(arm, split, workers=1, *, cached_only=False):
                 question=texts[qid],
                 method=method,
                 top_k=10,
-                reread=arm == "linked-reread",
+                reread=arm in {"linked-reread", "linked-reread-verified"},
+                preserve_facts=arm == "linked-reread-verified",
             )
             local_store, local_dense = resources()
             try:
@@ -236,11 +246,15 @@ if __name__ == "__main__":
             "linked-20",
             "linked-phrase",
             "linked-reread",
+            "linked-reread-verified",
             "linked-6k",
             "mapped-10",
         ),
     )
     parser.add_argument("--split", choices=("dev", "holdout", "all"), default="dev")
+    parser.add_argument(
+        "--ids", type=Path, help="JSON list of question IDs within the chosen split"
+    )
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument(
         "--cached-only",
@@ -256,4 +270,10 @@ if __name__ == "__main__":
     dest.mkdir(parents=True, exist_ok=True)
     with (dest / ".run.lock").open("a") as lock:
         flock(lock, LOCK_EX)
-        run(args.arm, args.split, args.workers, cached_only=args.cached_only)
+        run(
+            args.arm,
+            args.split,
+            args.workers,
+            cached_only=args.cached_only,
+            subset=read(args.ids) if args.ids else None,
+        )
