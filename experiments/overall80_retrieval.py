@@ -108,6 +108,16 @@ def evaluate():
                 "initial": [h.document_id for h in hits],
                 "ranked": [h.document_id for h in ranked],
                 "variants": variants,
+                "ann_exact_ids": (
+                    len(
+                        {(r["row_id"], r["position"]) for r in exact}.intersection(
+                            (r["row_id"], r["position"]) for r in approx
+                        )
+                    )
+                    / len(exact)
+                    if exact
+                    else 0
+                ),
                 "ann_within_exact_cutoff": mean(r["distance"] <= cutoff for r in approx)
                 if approx
                 else 0,
@@ -154,9 +164,85 @@ def evaluate():
     summary["hnsw_candidates_within_exact_hamming_cutoff_pct"] = round(
         100 * mean(r["ann_within_exact_cutoff"] for r in rows), 2
     )
+    summary["hnsw_exact_hamming_id_overlap_pct"] = round(
+        100 * mean(r["ann_exact_ids"] for r in rows), 2
+    )
     write_report(OUT / "retrieval-dev.json", {"summary": summary, "cases": rows})
     print(summary, flush=True)
 
 
+def initial_only():
+    from psycopg import sql
+
+    from enterprise_agent.storage.corpus_vectors import signatures
+
+    filters = SearchFilter(scope=AnswerScope(source_types=SOURCES))
+    cases = []
+    with connect() as db:
+        store, dense = configured_corpus(db)
+        retriever = CorpusRetriever(store, dense)
+        table = sql.Identifier(dense.name)
+        counts = db.execute(
+            sql.SQL(
+                "SELECT count(*) AS children,count(DISTINCT row_id) AS documents,count(*) FILTER(WHERE position=0) AS first_children FROM {}"
+            ).format(table)
+        ).fetchone()
+        size = db.execute(
+            "SELECT pg_relation_size(%s) AS table_bytes,pg_indexes_size(%s) AS hnsw_bytes",
+            (dense.name, dense.name),
+        ).fetchone()
+        q = next(signatures(vectors(dense.provider, ["recovery procedure"])))
+        explain = db.execute(
+            sql.SQL(
+                "EXPLAIN (FORMAT JSON) SELECT row_id,position FROM {} ORDER BY embedding <~> %s::bit({}) LIMIT 800"
+            ).format(table, sql.Literal(dense.provider.spec.dimensions)),
+            [q],
+        ).fetchone()["QUERY PLAN"]
+        for row in dev_questions():
+            start = perf_counter()
+            hits = retriever.search(row["question"], 50, filters)
+            docs = [h.document_id for h in hits]
+            gold = set(row["expected_doc_ids"])
+            recall = (
+                {
+                    str(k): len(gold.intersection(docs[:k])) / len(gold)
+                    for k in (1, 5, 10, 20, 50)
+                }
+                if gold
+                else {}
+            )
+            cases.append(
+                {
+                    "id": row["question_id"],
+                    "ranked": docs,
+                    "recall": recall,
+                    "seconds": perf_counter() - start,
+                }
+            )
+    positive = [r for r in cases if r["recall"]]
+    report = {
+        "embedding": dense.provider.spec.model_dump(),
+        "manifest": store.manifest,
+        "profile": dense.name,
+        **counts,
+        **size,
+        "explain": explain,
+        "recall": {
+            k: round(100 * mean(r["recall"][k] for r in positive), 2)
+            for k in positive[0]["recall"]
+        },
+        "cases": cases,
+    }
+    write_report(OUT / "full-hybrid-dev.json", report)
+    print(report["recall"], counts, size, flush=True)
+
+
 if __name__ == "__main__":
-    evaluate()
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--initial-only", action="store_true")
+    if parser.parse_args().initial_only:
+        initial_only()
+    else:
+        evaluate()

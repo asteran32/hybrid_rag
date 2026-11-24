@@ -187,6 +187,19 @@ def summarize():
         "paired": pairs,
         "operations": operations,
         "completed_usage": costs(),
+        "evidence_coverage": {
+            f.stem.removeprefix("source-coverage-"): {
+                k: v for k, v in read(f).items() if k != "cases"
+            }
+            for f in sorted(OUT.glob("source-coverage-*.json"))
+        },
+        "full_hybrid": {
+            k: v
+            for k, v in read(OUT / "full-hybrid-dev.json").items()
+            if k not in ("cases", "explain")
+        }
+        if (OUT / "full-hybrid-dev.json").exists()
+        else None,
         "full_retrieval": read(OUT / "retrieval-dev.json")["summary"]
         if (OUT / "retrieval-dev.json").exists()
         else None,

@@ -225,6 +225,9 @@ def search(db: psycopg.Connection, args: argparse.Namespace) -> None:
         from enterprise_agent.retrieval.corpus import CorpusKeyword, CorpusRetriever
 
         filters.scope = configured_scope()
+        if not filters.scope.allows_source(filters.source_type):
+            print("[]")
+            return
         store, dense = configured_corpus(
             db, keyword_only=args.method == "corpus-keyword"
         )
