@@ -30,6 +30,7 @@ class VerificationAudit(BaseModel):
     repair: RepairGeneration | None = None
     repair_error: str | None = None
     scope_generation: GenerationInfo | None = None
+    scope_error: str | None = None
     resolved_pairs: list[int] = Field(default_factory=list)
     map_generation: GenerationInfo | None = None
     evidence_map: dict | None = None

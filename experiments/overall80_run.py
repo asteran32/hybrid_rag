@@ -134,7 +134,11 @@ def run(arm, split, workers=1):
                 for dispute in answer.conflicts
                 for side in (dispute.left, dispute.right)
             )
-            if "evidence_changed" in answer.limitations or result.audit.repair_error:
+            if (
+                "evidence_changed" in answer.limitations
+                or result.audit.repair_error
+                or result.audit.scope_error
+            ):
                 raise RuntimeError(f"incomplete run at {qid}")
             if answer.generation and answer.generation.model != MODEL:
                 raise RuntimeError("unexpected model snapshot")

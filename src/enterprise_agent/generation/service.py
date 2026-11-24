@@ -225,7 +225,8 @@ def answer_from_passages(
                     )
                 try:
                     votes, audit.scope_generation = judge_scope(question, pairs)
-                except GenerationUnavailable:
+                except GenerationUnavailable as exc:
+                    audit.scope_error = type(exc).__name__
                     votes = None
                 if isinstance(votes, scope_review.Votes):
                     draft, audit.resolved_pairs = scope_review.accept_votes(

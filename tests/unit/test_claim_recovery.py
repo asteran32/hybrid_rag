@@ -216,3 +216,51 @@ def test_repair_cannot_introduce_a_new_number_even_if_nli_would_accept_it():
     assert (
         audit.skipped_proposals == {0: "numeric_mismatch"} and not audit.repair_checks
     )
+
+
+def test_unavailable_scope_check_preserves_conflict_and_marks_audit_incomplete():
+    texts = {"A": "Ari owns nightly snapshots.", "B": "Jo is the sole snapshot owner."}
+    passages = {}
+    for label, text in texts.items():
+        chunk = EvidenceChunk(
+            document_id="dsid_" + label,
+            chunk_id=label,
+            position=0,
+            start_offset=0,
+            end_offset=len(text),
+            content=text,
+            source_type="slack",
+            source_path=label,
+            title=None,
+        )
+        passages[label] = Passage(label, chunk, text, 0)
+    store = Mock()
+    store.load_evidence.return_value = {k: p.chunk for k, p in passages.items()}
+    generation = Generation(
+        outcome=AnswerDraft(
+            coverage="complete",
+            claims=[DraftClaim(kind="fact", text=texts["A"], citations=["A"])],
+            conflicts=[],
+        ),
+        info=INFO,
+    )
+    audit = VerificationAudit()
+    judge = Mock(side_effect=GenerationUnavailable("service unavailable"))
+    result = answer_from_passages(
+        "Who owns nightly snapshots?",
+        passages,
+        SearchFilter(),
+        store,
+        lambda *_: generation,
+        lambda pairs: [
+            Relation(0.98, 0.01) if src == texts["A"] else Relation(0.01, 0.98)
+            for src, _ in pairs
+        ],
+        judge_scope=judge,
+        audit=audit,
+    )
+    judge.assert_called_once()
+    assert (
+        audit.scope_error == "GenerationUnavailable" and audit.scope_generation is None
+    )
+    assert result.conflicts and result.conflicts[0].right.quote == texts["B"]
