@@ -483,7 +483,13 @@ def test_duration_reread_checks_the_requested_subject_and_skips_owner_questions(
     from enterprise_agent.retrieval.reread import reread_passages
 
     text = "Backups are retained for 7 days.\nAudit logs are kept for 90 days."
-    documents = {"dsid_terms": list(_sections(chunks("terms", text, size=200)))}
+    mixed = [
+        c.model_copy(
+            update={"title": "Security review of audit logs and backup storage"}
+        )
+        for c in chunks("terms", text, size=200)
+    ]
+    documents = {"dsid_terms": list(_sections(mixed))}
 
     def score(question, texts):
         assert len(texts) == 1 and "Audit logs" in texts[0]

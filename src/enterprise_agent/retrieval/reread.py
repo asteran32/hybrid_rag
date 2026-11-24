@@ -191,7 +191,8 @@ def reread_passages(
                 if facet != "duration"
                 or not subject
                 or subject.issubset(
-                    t.removesuffix("s") for t in terms(c.ranking_text())
+                    t.removesuffix("s")
+                    for t in terms(c.row.section.text[c.row.start : c.row.end])
                 )
             }
             ranked = sorted(
