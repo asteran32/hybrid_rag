@@ -14,6 +14,7 @@ from enterprise_agent.generation.contracts import (
     GroundedAnswer,
 )
 from enterprise_agent.generation.runtime import run_answer
+from enterprise_agent.retrieval.reranking import RerankingUnavailable
 from enterprise_agent.storage.db import connect
 from enterprise_agent.validation.entailment import VerificationUnavailable
 
@@ -34,6 +35,7 @@ def answer(request: AnswerRequest) -> GroundedAnswer:
             return run_answer(db, request)
     except (
         GenerationUnavailable,
+        RerankingUnavailable,
         VerificationUnavailable,
         ValueError,
         OSError,

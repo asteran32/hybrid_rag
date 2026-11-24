@@ -223,11 +223,15 @@ curl -sS http://127.0.0.1:8000/answer \
 
 검색 전에 소스·문서 허용 목록을 적용합니다. 생성 직전에 PostgreSQL에서 청크와 원문 구간을 대조하고, 모델에는 질문과 요청별 ID가 붙은 발췌문만 보냅니다. 재작성 직전과 답변 반환 전에도 전달했던 청크를 다시 읽습니다. 그 사이 문서가 삭제·수정되거나 허용 범위에서 사라지면 답변을 보류합니다. 답변 한 건은 질문 4,000자, 검색 청크 20개, 근거 본문 6,000자 이내에서 초안 한 번과 필요한 경우 재작성 한 번을 사용합니다. 각 호출의 출력 한도는 1,200토큰입니다. 최초 생성 제공자의 연결 오류는 CLI 종료 코드 1 또는 HTTP 503으로 전달됩니다.
 
-생성된 각 주장은 별도 모델이 인용 구간과 대조합니다. 인용에 실제로 등장하는 숫자와 영문 대문자 약어, 주장을 지지하는 발췌문, 같은 검색 결과 안의 반대 근거를 검사합니다. `unsupported_claim`은 이 검사를 통과하지 못한 주장이 있다는 뜻입니다. NLI 검증기는 고정 리비전의 mDeBERTa 비양자화 ONNX 모델(약 1.12 GB)을 CPU에서 실행합니다. 오프라인 실행은 아래 명령으로 검증기를 준비하고, 사용할 검색 모델도 미리 받은 뒤 `HF_HUB_OFFLINE=1`을 설정합니다. [검증 모델](https://huggingface.co/MoritzLaurer/mDeBERTa-v3-base-mnli-xnli)
+하이브리드 답변은 검색 순위에 처음 등장한 서로 다른 문서 최대 3개의 본문을 읽습니다. 이 문서들의 전체 청크와 나머지 검색 청크에서 인접한 문장·줄을 최대 3개씩 묶어 600자 이하의 구간을 만듭니다. 로컬 MiniLM 교차 인코더가 질문과 각 구간의 관련성을 평가하면, 점수순으로 원문 위치가 겹치지 않는 구간을 골라 6,000자 이내에서 답변기에 전달합니다. 검색 청크 밖의 구간도 원본 문서 ID, 실제 청크 ID와 문자 위치로 인용합니다. CLI의 `answer --method hybrid`와 HTTP `/answer`가 이 경로를 사용합니다. [구간 선택 코드](src/enterprise_agent/retrieval/passages.py) · [재정렬 모델](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2/tree/233902d25c440f23af6f7d6e94d2946bac0bee0a)
+
+생성된 각 주장은 별도 모델이 인용 구간과 대조합니다. 인용에 실제로 등장하는 숫자와 영문 대문자 약어, 주장을 지지하는 발췌문, 같은 검색 결과 안의 반대 근거를 검사합니다. `unsupported_claim`은 이 검사를 통과하지 못한 주장이 있다는 뜻입니다. NLI 검증기는 고정 리비전의 mDeBERTa 비양자화 ONNX 모델(약 1.12 GB)을 CPU에서 실행합니다. 오프라인 하이브리드 답변은 아래 명령으로 검증기와 재정렬기(약 91 MB)를 준비하고, 검색 모델도 미리 받은 뒤 `HF_HUB_OFFLINE=1`을 설정합니다. [검증 모델](https://huggingface.co/MoritzLaurer/mDeBERTa-v3-base-mnli-xnli)
 
 ```bash
 uv run --locked hf download MoritzLaurer/mDeBERTa-v3-base-mnli-xnli \
   config.json tokenizer.json onnx/model.onnx --revision 8adb042d524ecd5c26d3e3ba0e3fbcf7e2d0864c
+uv run --locked hf download cross-encoder/ms-marco-MiniLM-L6-v2 \
+  tokenizer.json onnx/model.onnx --revision 233902d25c440f23af6f7d6e94d2946bac0bee0a
 ```
 
 인용이 유효하고 근거가 상충하지 않으면, 지지 점수·숫자·약어 검사에서 탈락한 주장들을 모아 한 번 재작성할 수 있습니다. 모델은 원래 인용 범위에서 문장을 나누거나 좁힙니다. 새 문장마다 기존 주장과 인용 원문이 모두 지지하는지 검사하고 검색된 다른 발췌문의 반대 근거도 확인합니다. 일부 내용을 복구하면 부분 답변을 반환합니다. 재작성 연결에 실패해도 이미 검증한 주장을 반환할 수 있습니다. `agentic`은 이 호출에도 요청의 시간·토큰·비용 한도를 적용합니다.
@@ -273,7 +277,7 @@ LLM과 채팅 어댑터를 제외한 검증은 아래 명령으로 실행합니�
 HF_HUB_OFFLINE=1 uv run --locked --all-extras pytest -q -m 'not llm'
 ```
 
-표본 DB와 별도의 테스트 DB를 지정한 실행에서 85개가 통과했고 실제 검증 가중치 테스트 1개를 건너뛰었으며 LLM 표시 테스트 7개를 제외했습니다. 가중치를 미리 받은 뒤 `RAG_TEST_REAL_VERIFIER=1 HF_HUB_OFFLINE=1` 환경에서 전체 테스트를 실행하면 실제 CPU 모델로 스냅샷 조건·복구 시간 판정도 확인합니다. 이 구성에서 93개가 통과했습니다.
+표본 DB와 별도의 테스트 DB를 지정한 실행에서 94개가 통과했고 실제 가중치를 요구하는 테스트 2개를 건너뛰었으며 LLM 표시 테스트 7개를 제외했습니다. 두 모델을 캐시한 뒤 `RAG_TEST_REAL_RERANKER=1 RAG_TEST_REAL_VERIFIER=1 HF_HUB_OFFLINE=1` 환경에서 전체 테스트를 실행하면 CPU 구간 재정렬과 근거 검증을 함께 확인합니다. 이 구성에서 103개가 통과했습니다.
 
 위 데이터 버전은 검증에 사용한 벤치마크 커밋입니다. 다른 버전에서는 자신의 체크아웃이나 배포 식별자를 지정합니다. 평가기는 세 검색기를 같은 읽기 전용 DB 스냅샷에서 실행합니다. 선택한 모델이 모든 청크를 인덱싱했는지 확인하고, 코퍼스·질문 파일 해시, 청크 설정, 모델 리비전, 후보 수, 질문별 검색 순위·점수·소요 시간을 JSON에 저장합니다. 질문 원문만 검색기에 전달합니다.
 

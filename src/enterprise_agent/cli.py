@@ -17,6 +17,7 @@ from enterprise_agent.generation.runtime import configured_scope, run_answer
 from enterprise_agent.ingestion.loader import SOURCES, load_documents
 from enterprise_agent.ingestion.pipeline import ingest
 from enterprise_agent.models import ChunkSettings, SearchFilter
+from enterprise_agent.retrieval.reranking import RerankingUnavailable
 from enterprise_agent.retrieval.service import (
     DenseRetriever,
     HybridRetriever,
@@ -247,6 +248,7 @@ def main() -> int:
         OSError,
         psycopg.Error,
         GenerationUnavailable,
+        RerankingUnavailable,
         VerificationUnavailable,
     ) as exc:
         print(f"error: {exc}", file=sys.stderr)

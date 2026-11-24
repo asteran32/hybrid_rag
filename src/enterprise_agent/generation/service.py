@@ -17,6 +17,11 @@ from enterprise_agent.generation.recovery import (
     recover_parts,
 )
 from enterprise_agent.models import AnswerScope, EvidenceChunk, SearchFilter
+from enterprise_agent.retrieval.passages import (
+    DocumentEvidenceStore,
+    EvidenceChangedDuringRanking,
+    select_hybrid_passages,
+)
 from enterprise_agent.retrieval.service import Retriever
 from enterprise_agent.validation.citations import (
     Citation,
@@ -128,7 +133,7 @@ def answer_question(
     *,
     scope: AnswerScope,
     retriever: Retriever,
-    store: EvidenceStore,
+    store: DocumentEvidenceStore,
     generate: Generate,
     classify: Classifier,
     repair: Repair | None = None,
@@ -138,8 +143,16 @@ def answer_question(
         source_type=request.source_type, metadata=request.metadata, scope=scope
     )
     hits = retriever.search(request.question, request.top_k, filters)[: request.top_k]
-    stored = store.load_evidence([hit.chunk_id for hit in hits], filters)
-    passages = select_passages(hits, stored, CONTEXT_CHARS)
+    if request.method == "hybrid":
+        try:
+            passages = select_hybrid_passages(
+                request.question, hits, store, filters, CONTEXT_CHARS
+            ).passages
+        except EvidenceChangedDuringRanking:
+            return GroundedAnswer(status="abstained", limitations=["evidence_changed"])
+    else:
+        stored = store.load_evidence([hit.chunk_id for hit in hits], filters)
+        passages = select_passages(hits, stored, CONTEXT_CHARS)
     return answer_from_passages(
         request.question,
         passages,

@@ -6,6 +6,7 @@ import pytest
 
 from enterprise_agent import cli
 from enterprise_agent.generation import runtime
+from enterprise_agent.generation import service as answer_service
 from enterprise_agent.generation.contracts import (
     AnswerDraft,
     AnswerRequest,
@@ -15,6 +16,7 @@ from enterprise_agent.generation.contracts import (
 from enterprise_agent.generation.service import answer_question
 from enterprise_agent.ingestion.pipeline import ingest
 from enterprise_agent.models import AnswerScope, ChunkSettings
+from enterprise_agent.retrieval.passages import select_hybrid_passages
 from enterprise_agent.retrieval.service import KeywordRetriever
 from enterprise_agent.storage.search import SearchStore
 
@@ -144,6 +146,72 @@ def test_no_hits_never_invokes_generator_or_discloses_reason_for_missing_documen
         )
         both.append(out.model_dump())
     assert both[0] == both[1] and both[0]["generation"] is None
+
+
+@pytest.mark.parametrize("revoke", [False, True])
+def test_hybrid_verifies_new_chunk_and_rechecks_scope_before_generation(
+    db, documents, classify_fixture, monkeypatch, revoke
+):
+    body = (
+        "Office policy index. " * 16
+        + "\n🌿 Meeting receipts are retained for seven years."
+    )
+    doc = documents[0].model_copy(update={"content": body})
+    ingest(db, [doc], ChunkSettings(size=118, overlap=50), limit=1, batch_size=1)
+    store = SearchStore(db)
+    hits = KeywordRetriever(store).search("office", 10)
+    seed = min(hits, key=lambda h: h.position)
+    assert "seven years" not in seed.content
+
+    class FirstHit:
+        def search(self, *args):
+            return [seed]
+
+    def relevance(_question, texts):
+        if revoke:
+            db.execute(
+                "UPDATE documents SET metadata = '{}' WHERE document_id = %s",
+                (doc.document_id,),
+            )
+        return [float("seven years" in text) for text in texts]
+
+    def select(*args):
+        return select_hybrid_passages(*args, score=relevance)
+
+    def generate(_question, passages):
+        assert not revoke
+        label, text = next((k, v) for k, v in passages.items() if "seven years" in v)
+        return Generation(
+            info=receipts_draft().info,
+            outcome=AnswerDraft(
+                coverage="complete",
+                claims=[{"kind": "fact", "text": text, "citations": [label]}],
+                conflicts=[],
+            ),
+        )
+
+    monkeypatch.setattr(answer_service, "select_hybrid_passages", select)
+    question = REQUEST.model_copy(
+        update={"method": "hybrid", "metadata": {"team": "finance"}}
+    )
+    answer = answer_question(
+        question,
+        scope=SCOPE,
+        retriever=FirstHit(),
+        store=store,
+        generate=generate,
+        classify=classify_fixture,
+    )
+    if revoke:
+        assert answer.status == "abstained" and answer.limitations == [
+            "evidence_changed"
+        ]
+        assert answer.generation is None
+    else:
+        assert answer.status == "answered"
+        ref = answer.claims[0].citations[0]
+        assert ref.chunk_id != seed.chunk_id and ref.document_id == doc.document_id
+        assert body[ref.start_offset : ref.end_offset] == ref.quote
 
 
 @pytest.mark.parametrize("method", ["keyword", "dense", "hybrid"])
