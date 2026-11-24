@@ -8,6 +8,8 @@
 
 하이브리드 검색의 동일한 30개 초안에서 근거 검증 모델을 바꾸고 탈락한 주장을 한 번 재작성했을 때 Onyx Overall Score가 10.00점에서 20.00점으로 올랐습니다. [검증기 비교 실험](experiments/verifier-paired30.md)
 
+후속 실험에서는 같은 검증기를 사용하고 상위 3문서 본문에서 답변 근거를 재정렬했습니다. 같은 30문항에서 두 방식의 답변을 다시 생성한 결과, 기존 청크 앞부분 방식의 Overall은 16.67점, 본문 재정렬 방식은 30.28점이었습니다. [본문 구간 재정렬 실험](experiments/document-passages30.md)
+
 ## Overview
 
 **Enterprise Knowledge Agent**는 기업의 여러 내부 데이터 소스에 흩어진 지식을 검색하고, 근거 문서를 확인한 뒤, **출처가 명확한 답변**을 제공하기 위한 프로젝트입니다. [EnterpriseRAG-Bench](https://github.com/onyx-dot-app/EnterpriseRAG-Bench)의 합성 기업 데이터로 일반 RAG와 Agentic Retrieval을 비교·평가합니다.
