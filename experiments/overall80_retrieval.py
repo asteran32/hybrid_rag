@@ -23,19 +23,22 @@ from enterprise_agent.storage.corpus_vectors import vectors
 from enterprise_agent.storage.db import connect
 
 
-def evaluate():
+def evaluate(*, phrases=False):
     from functools import partial
 
     from enterprise_agent.retrieval.reranking import score_passages
 
     filters = SearchFilter(scope=AnswerScope(source_types=SOURCES))
     rows = []
+    condition = "phrase-retrieval-dev" if phrases else "retrieval-dev"
     with connect() as db:
         store, dense = configured_corpus(db)
-        retriever = CorpusRetriever(store, dense, **fusion_options(True))
+        retriever = CorpusRetriever(
+            store, dense, match_phrases=phrases, **fusion_options(True)
+        )
         for q in dev_questions():
             qid = q["question_id"]
-            path = OUT / "retrieval-dev" / f"{qid}.json"
+            path = OUT / condition / f"{qid}.json"
             if path.exists():
                 rows.append(read(path))
                 continue
@@ -171,7 +174,7 @@ def evaluate():
     summary["hnsw_exact_hamming_id_overlap_pct"] = round(
         100 * mean(r["ann_exact_ids"] for r in rows), 2
     )
-    write_report(OUT / "retrieval-dev.json", {"summary": summary, "cases": rows})
+    write_report(OUT / (condition + ".json"), {"summary": summary, "cases": rows})
     print(summary, flush=True)
 
 
@@ -245,8 +248,11 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--initial-only", action="store_true")
-    if parser.parse_args().initial_only:
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--initial-only", action="store_true")
+    group.add_argument("--phrases", action="store_true")
+    args = parser.parse_args()
+    if args.initial_only:
         initial_only()
     else:
-        evaluate()
+        evaluate(phrases=args.phrases)
