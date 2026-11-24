@@ -239,4 +239,10 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not 1 <= args.workers <= 4:
         parser.error("use 1–4 workers")
-    run(args.arm, args.split, args.workers, cached_only=args.cached_only)
+    from fcntl import LOCK_EX, flock
+
+    dest = OUT / args.arm
+    dest.mkdir(parents=True, exist_ok=True)
+    with (dest / ".run.lock").open("a") as lock:
+        flock(lock, LOCK_EX)
+        run(args.arm, args.split, args.workers, cached_only=args.cached_only)
