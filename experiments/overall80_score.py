@@ -26,6 +26,33 @@ def digest(obj) -> str:
     return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()
 
 
+def reference_cache(original, ids):
+    return (
+        OUT / "judge-references" / (digest([JUDGE, "medium", original, ids]) + ".json")
+    )
+
+
+def verdict_cache(original, effective, submission):
+    return (
+        OUT
+        / "judge-answers"
+        / (digest([JUDGE, "medium", original, effective, submission]) + ".json")
+    )
+
+
+def cached_verdict(original, ids, answer):
+    reference = reference_cache(original, ids)
+    if not reference.exists():
+        return None
+    sub = {
+        "question_id": original["question_id"],
+        "document_ids": ids,
+        "answer": answer or ABSTENTION,
+    }
+    verdict = verdict_cache(original, read(reference), sub)
+    return read(verdict) if verdict.exists() else None
+
+
 @contextmanager
 def locked(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -133,11 +160,7 @@ def score(
                 else None
             )
         sub = {"question_id": qid, "document_ids": ids, "answer": text or ABSTENTION}
-        cached_ref = (
-            OUT
-            / "judge-references"
-            / (digest([JUDGE, "medium", original, ids]) + ".json")
-        )
+        cached_ref = reference_cache(original, ids)
         with locked(cached_ref):
             if cached_ref.exists():
                 effective = read(cached_ref)
@@ -157,11 +180,7 @@ def score(
                         raise RuntimeError(f"incomplete official correction for {qid}")
                     effective = changed or original
                 write_report(cached_ref, effective)
-        path = (
-            OUT
-            / "judge-answers"
-            / (digest([JUDGE, "medium", original, effective, sub]) + ".json")
-        )
+        path = verdict_cache(original, effective, sub)
         STAGE.set("answer")
         with locked(path):
             if path.exists():
@@ -212,6 +231,37 @@ def score(
     print(tag, report["summary"], flush=True)
 
 
+def score_offline(arm, ids):
+    originals = {
+        q["question_id"]: q
+        for q in map(json.loads, (BENCH / "questions.jsonl").read_text().splitlines())
+    }
+    results = []
+    for qid in ids:
+        path = OUT / arm / (qid + ".json")
+        if path.exists():
+            case = read(path)
+            verdict = cached_verdict(
+                originals[qid], case["document_ids"], case["response"]["answer"]
+            )
+            if verdict is not None:
+                results.append(verdict)
+    if len(results) == len(ids):
+        sys.path.insert(0, str(BENCH))
+        from src.scripts.answer_evaluation.metrics_based_eval import (
+            compute_stats_for_group,
+        )
+
+        result = {
+            "judge": JUDGE,
+            "effort": "medium",
+            "questions": results,
+            "summary": compute_stats_for_group(results),
+        }
+        write_report(OUT / f"{arm}-{len(ids)}-scores.json", result)
+    print(f"{arm}: {len(results)}/{len(ids)} matching completed verdicts", flush=True)
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("arm")
@@ -219,6 +269,11 @@ if __name__ == "__main__":
     p.add_argument("--split", choices=("dev", "holdout", "all"), default="dev")
     p.add_argument("--workers", type=int, default=3)
     p.add_argument("--draft", action="store_true")
+    p.add_argument(
+        "--cached-only",
+        action="store_true",
+        help="use only previously completed official verdicts for final reported submissions",
+    )
     p.add_argument(
         "--document-policy", choices=("reported", "initial10"), default="reported"
     )
@@ -232,6 +287,11 @@ if __name__ == "__main__":
     from overall80_run import ids_for
 
     ids = read(args.ids) if args.ids else ids_for(args.split)
+    if args.cached_only:
+        if args.draft or args.document_policy != "reported":
+            p.error("offline scoring currently supports final reported submissions")
+        score_offline(args.arm, ids)
+        sys.exit(0)
     score(
         args.arm,
         ids,
