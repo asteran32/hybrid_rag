@@ -13,6 +13,12 @@ from enterprise_agent.evaluation.runner import write_report
 from enterprise_agent.generation import chat
 
 log = logging.getLogger(__name__)
+BILLING_CODES = {
+    "credit_balance_exhausted",
+    "insufficient_quota",
+    "billing_hard_limit_reached",
+    "billing_not_active",
+}
 
 
 class ModelResponseMissing(Exception):
@@ -45,12 +51,7 @@ def cached_chat(directory: Path, *, allow_new=True):
                     error = exc.__context__
                     code = getattr(error, "code", None)
                     status = getattr(error, "status_code", None)
-                    if code in {
-                        "credit_balance_exhausted",
-                        "insufficient_quota",
-                        "billing_hard_limit_reached",
-                        "billing_not_active",
-                    }:
+                    if code in BILLING_CODES:
                         raise RuntimeError(f"OpenAI billing limit ({code})") from None
                     headers = getattr(getattr(error, "response", None), "headers", {})
                     if status == 429:

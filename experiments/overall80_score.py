@@ -89,7 +89,11 @@ def score(
     wait_minutes=0,
     document_policy="reported",
 ) -> None:
+    from threading import Event
+
     import openai
+    from openai.resources.responses.responses import Responses
+    from overall80_calls import BILLING_CODES
 
     os.environ.update(
         LLM_PROVIDER="openai",
@@ -117,6 +121,23 @@ def score(
         else {}
     )
     before = openai.Stream.__iter__
+    create_response = Responses.create
+    exhausted = Event()
+
+    def require_credit():
+        if exhausted.is_set():
+            raise RuntimeError(
+                "OpenAI judge credit unavailable; this question remains retryable"
+            )
+
+    def guarded_create(client, *args, **kwargs):
+        require_credit()
+        try:
+            return create_response(client, *args, **kwargs)
+        except openai.APIStatusError as exc:
+            if exc.code in BILLING_CODES:
+                exhausted.set()
+            raise
 
     def record_usage(stream):
         for event in before(stream):
@@ -176,6 +197,7 @@ def score(
                     and set(ids) != set(original["expected_doc_ids"])
                 ):
                     status, changed = process_question_docs(sub, {qid: original}, names)
+                    require_credit()
                     if "unusable output" in status or "regeneration failed" in status:
                         raise RuntimeError(f"incomplete official correction for {qid}")
                     effective = changed or original
@@ -202,6 +224,7 @@ def score(
                     effective,
                     original,
                 )
+                require_credit()
                 if not result["correctness_reasoning"]:
                     raise RuntimeError(f"incomplete official score for {qid}")
             write_report(path, result)
@@ -209,6 +232,7 @@ def score(
 
     with (
         patch.object(openai.Stream, "__iter__", record_usage),
+        patch.object(Responses, "create", guarded_create),
         patch(
             "src.scripts.answer_evaluation.metrics_based_eval.ThreadPoolExecutor",
             CheckedJudgePool,
