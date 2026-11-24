@@ -86,6 +86,8 @@ def choose(arms):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "arms", nargs="+", choices=("linked-10", "mapped-10", "linked-20", "linked-6k")
+        "arms",
+        nargs="+",
+        choices=("linked-10", "mapped-10", "linked-20", "linked-6k", "linked-phrase"),
     )
     choose(parser.parse_args().arms)

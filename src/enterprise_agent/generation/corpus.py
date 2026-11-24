@@ -74,7 +74,7 @@ def answer_corpus(
     ids = []
     context = RankedContext({}, [], 0)
     mapped = request.method == "linked-mapped"
-    enhanced = request.method in {"linked", "linked-mapped"}
+    enhanced = request.method in {"linked", "linked-mapped", "linked-phrase"}
     started = perf_counter()
     timing = {}
     used = 0
@@ -88,6 +88,7 @@ def answer_corpus(
                 store,
                 dense,
                 candidates=request.candidates,
+                match_phrases=request.method == "linked-phrase",
                 **fusion_options(
                     enhanced,
                     request.rrf_constant

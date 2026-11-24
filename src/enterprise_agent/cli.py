@@ -107,6 +107,7 @@ def parser() -> argparse.ArgumentParser:
                 "corpus-hybrid",
                 "linked",
                 "linked-mapped",
+                "linked-phrase",
             ),
             default=method,
         )
@@ -222,7 +223,13 @@ def search(db: psycopg.Connection, args: argparse.Namespace) -> None:
     filters = SearchFilter(
         source_type=args.source_type, metadata=json.loads(args.metadata)
     )
-    if args.method in {"corpus-keyword", "corpus-hybrid", "linked", "linked-mapped"}:
+    if args.method in {
+        "corpus-keyword",
+        "corpus-hybrid",
+        "linked",
+        "linked-mapped",
+        "linked-phrase",
+    }:
         from enterprise_agent.generation.corpus import configured_corpus
         from enterprise_agent.retrieval.corpus import (
             CorpusKeyword,
@@ -244,12 +251,14 @@ def search(db: psycopg.Connection, args: argparse.Namespace) -> None:
                 store,
                 dense,
                 candidates=args.candidates,
+                match_phrases=args.method == "linked-phrase",
                 **fusion_options(
-                    args.method in {"linked", "linked-mapped"}, args.rrf_constant
+                    args.method in {"linked", "linked-mapped", "linked-phrase"},
+                    args.rrf_constant,
                 ),
             )
         )
-        if args.method in {"linked", "linked-mapped"}:
+        if args.method in {"linked", "linked-mapped", "linked-phrase"}:
             from enterprise_agent.retrieval.linked import rerank_documents
 
             initial = retriever.search(
@@ -297,9 +306,9 @@ def main() -> int:
     if hasattr(args, "rrf_constant") and args.rrf_constant is None:
         from enterprise_agent.retrieval.corpus import fusion_options
 
-        args.rrf_constant = fusion_options(args.method in {"linked", "linked-mapped"})[
-            "constant"
-        ]
+        args.rrf_constant = fusion_options(
+            args.method in {"linked", "linked-mapped", "linked-phrase"}
+        )["constant"]
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
         with connect() as db:

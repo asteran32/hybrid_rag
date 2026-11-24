@@ -57,7 +57,9 @@ def run(arm, split, workers=1):
     keyword = arm == "full-bm25"
     enhanced = arm.startswith(("linked-", "mapped-"))
     method = (
-        "linked-mapped"
+        "linked-phrase"
+        if arm == "linked-phrase"
+        else "linked-mapped"
         if arm.startswith("mapped-")
         else "linked"
         if enhanced
@@ -79,6 +81,8 @@ def run(arm, split, workers=1):
 
         policy["verifier"] = "counterexample-compatibility-v2"
         policy["fusion"] = fusion_options(True)
+    if arm == "linked-phrase":
+        policy["phrase_candidates"] = 500
     dest = OUT / arm
     dest.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
@@ -197,6 +201,7 @@ if __name__ == "__main__":
             "full-control",
             "linked-10",
             "linked-20",
+            "linked-phrase",
             "linked-6k",
             "mapped-10",
         ),

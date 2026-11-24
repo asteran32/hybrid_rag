@@ -84,3 +84,16 @@ def test_corpus_fusion_preserves_lexical_prefix_and_default_equal_weights():
         > document_score(both, **enhanced)
         > document_score(dense, **enhanced)
     )
+
+
+def test_phrase_evidence_uses_word_order_title_and_literal_identifiers():
+    from enterprise_agent.retrieval.phrases import match_bonus
+
+    weights = {("private", "deployment"): 3.5}
+    assert match_bonus("", "deployment is private", weights, []) == 0
+    assert match_bonus("", "a private deployment", weights, []) == 3.5
+    assert match_bonus("Private Deployment", "", weights, []) == 7
+    assert (
+        match_bonus("", "Look for profiling.signals", weights, ["profiling.signals"])
+        == 8
+    )

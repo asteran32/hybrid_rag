@@ -13,7 +13,7 @@
 
 ## 전체 코퍼스 Hybrid RAG
 
-로컬 EnterpriseRAG-Bench의 문서 511,958개를 대상으로 검색할 수 있습니다. `corpus-keyword`는 제목과 본문의 BM25, `corpus-hybrid`는 BM25와 벡터 검색을 사용합니다. `linked`는 후보 문서를 다시 순위화하고 같은 절의 이웃과 명시적으로 연결된 원문을 읽습니다. `linked-mapped`는 추가 모델 호출로 항목별 근거를 추출하고 누락 항목을 검색하는 실험 방식입니다. [코퍼스, 모델별 비교와 공식 채점 결과](experiments/overall80-rollout.md)
+로컬 EnterpriseRAG-Bench의 문서 511,958개를 대상으로 검색할 수 있습니다. `corpus-keyword`는 제목과 본문의 BM25, `corpus-hybrid`는 BM25와 벡터 검색을 사용합니다. `linked`는 후보 문서를 다시 순위화하고 같은 절의 이웃과 명시적으로 연결된 원문을 읽습니다. `linked-phrase`는 BM25 상위 500개에서 원문 구문과 인용된 식별자의 일치를 먼저 반영합니다. `linked-mapped`는 추가 모델 호출로 항목별 근거를 추출하고 누락 항목을 검색하는 실험 방식입니다. [코퍼스, 모델별 비교와 공식 채점 결과](experiments/overall80-rollout.md)
 
 pgvector를 설치한 별도 PostgreSQL 데이터베이스에서 다음 명령으로 전체 색인을 구축합니다. 같은 스냅샷에서는 완료된 배치부터 이어집니다. `CORPUS_DATASET`은 색인에 사용한 원본 체크아웃을 가리켜야 합니다.
 

@@ -6,6 +6,7 @@ from collections.abc import Iterable
 import numpy as np
 
 from enterprise_agent.models import SearchFilter, SearchHit
+from enterprise_agent.retrieval.phrases import phrase_ranking
 from enterprise_agent.storage.corpus import terms
 from enterprise_agent.storage.corpus_search import CorpusStore
 from enterprise_agent.storage.corpus_vectors import CorpusDense, vectors
@@ -88,12 +89,14 @@ class CorpusRetriever:
         constant=60,
         keyword_weight=1,
         keyword_prefix=0,
+        match_phrases=False,
     ):
         self.store, self.dense = store, dense
         if keyword_weight <= 0:
             raise ValueError("keyword fusion weight must be positive")
         if min(constant, keyword_prefix) < 0 or candidates < 1:
             raise ValueError("invalid fusion depth, constant or prefix")
+        self.match_phrases = match_phrases
         self.keyword_prefix = keyword_prefix
         self.keyword_weight = keyword_weight
         self.candidates, self.constant = candidates, constant
@@ -113,7 +116,11 @@ class CorpusRetriever:
             return []
         depth = max(k, self.candidates)
         words = set(terms(query))
-        lex = self.store.lexical(query, depth, filters)
+        lex = (
+            phrase_ranking(self.store, query, depth, filters)
+            if self.match_phrases
+            else self.store.lexical(query, depth, filters)
+        )
         provider = self.dense.provider
         question = vectors(provider, [query])
         ann = self.dense.candidates(question, dense_pool(depth), filters)
