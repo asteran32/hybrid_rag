@@ -4,7 +4,7 @@ import argparse
 import os
 from time import perf_counter
 
-from overall80_calls import cached_chat
+from overall80_calls import ModelResponseMissing, cached_chat
 from overall80_development import BENCH, HERE, MODEL, OUT, dev_questions, read
 
 from enterprise_agent.evaluation.runner import write_report
@@ -28,7 +28,7 @@ def ids_for(split):
     ]
 
 
-def run(arm, split, workers=1):
+def run(arm, split, workers=1, *, cached_only=False):
     import json
     from concurrent.futures import ThreadPoolExecutor
     from contextlib import ExitStack
@@ -70,6 +70,7 @@ def run(arm, split, workers=1):
     policy = {
         "arm": arm,
         "method": method,
+        "representative": "integer-overlap-v2",
         "depth": 20 if arm == "linked-20" else 10,
         "budget": 6000 if arm == "linked-6k" or not enhanced else 12000,
         "model": MODEL,
@@ -86,8 +87,14 @@ def run(arm, split, workers=1):
     dest = OUT / arm
     dest.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
+        if cached_only:
+            stack.enter_context(
+                patch.dict(os.environ, {"OPENAI_API_KEY": "offline-replay"})
+            )
         db = stack.enter_context(connect())
         store, dense = configured_corpus(db, keyword_only=keyword)
+        if cached_only and dense and dense.provider.spec.provider == "openai":
+            raise ValueError("offline evaluation requires a local embedding provider")
         policy.update(
             manifest=store.manifest,
             chunking=store.settings.model_dump(),
@@ -119,14 +126,23 @@ def run(arm, split, workers=1):
             start = perf_counter()
             req = AnswerRequest(question=texts[qid], method=method, top_k=10)
             local_store, local_dense = resources()
-            result = answer_corpus(
-                req,
-                filters,
-                local_store,
-                local_dense,
-                depth=policy["depth"],
-                char_budget=policy["budget"],
-            )
+            try:
+                result = answer_corpus(
+                    req,
+                    filters,
+                    local_store,
+                    local_dense,
+                    depth=policy["depth"],
+                    char_budget=policy["budget"],
+                )
+            except ModelResponseMissing as exc:
+                if not cached_only:
+                    raise
+                write_report(
+                    OUT / "missing-requests" / arm / f"{qid}.json",
+                    {"question_id": qid, "request_sha256": str(exc)},
+                )
+                return
             answer = result.response
             citations = [c for claim in answer.claims for c in claim.citations]
             citations.extend(
@@ -157,6 +173,7 @@ def run(arm, split, workers=1):
                 "seconds": perf_counter() - start,
                 "stage_seconds": result.seconds,
                 "workers": workers,
+                "cached_only": cached_only,
                 "additional_queries": result.additional_queries,
                 "selected_passages": {
                     label: {
@@ -171,7 +188,9 @@ def run(arm, split, workers=1):
             write_report(path, record)
             print(qid, answer.status, round(record["seconds"], 2), flush=True)
 
-        stack.enter_context(cached_chat(OUT / "answer-calls"))
+        stack.enter_context(
+            cached_chat(OUT / "answer-calls", allow_new=not cached_only)
+        )
         # These optional score arguments inject the same native model under a shared lock.
         stack.enter_context(
             patch.object(
@@ -212,7 +231,12 @@ if __name__ == "__main__":
     )
     parser.add_argument("--split", choices=("dev", "holdout", "all"), default="dev")
     parser.add_argument("--workers", type=int, default=2)
+    parser.add_argument(
+        "--cached-only",
+        action="store_true",
+        help="allow only previously saved model responses and skip missing ones",
+    )
     args = parser.parse_args()
     if not 1 <= args.workers <= 4:
         parser.error("use 1–4 workers")
-    run(args.arm, args.split, args.workers)
+    run(args.arm, args.split, args.workers, cached_only=args.cached_only)

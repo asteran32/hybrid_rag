@@ -26,7 +26,10 @@ def dense_pool(depth: int) -> int:
 
 def overlap(tokens: set[str], content: str) -> float:
     found = Counter(terms(content))
-    return sum(1 + min(found[t] - 1, 3) * 0.12 for t in tokens.intersection(found))
+    # The same term counts must tie exactly, independent of the set iteration order.
+    return (
+        sum(100 + 12 * min(found[t] - 1, 3) for t in tokens.intersection(found)) / 100
+    )
 
 
 class CorpusKeyword:

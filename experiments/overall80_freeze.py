@@ -21,22 +21,27 @@ def choose(arms):
         if {r["question_id"] for r in scored["questions"]} != eligible:
             raise ValueError("selection expects only the fixed development cases")
         summary = scored["summary"]
+        cases = [read(OUT / arm / f"{qid}.json") for qid in eligible]
+        live_times = [
+            case["seconds"] for case in cases if not case.get("cached_only", False)
+        ]
         metrics[arm] = {
             "overall": summary["combined_correctness_completeness_score"],
             "correctness": summary["average_correctness_pct"],
             "completeness": summary["average_completeness_pct"],
             "document_recall": summary["average_recall_pct"],
             "invalid_extra_docs": summary["average_invalid_extra_docs"],
-            "mean_seconds": round(
-                mean(read(OUT / arm / f"{qid}.json")["seconds"] for qid in eligible), 2
-            ),
+            "mean_seconds": round(mean(live_times), 2) if live_times else None,
+            "live_timing_count": len(live_times),
         }
     winner = min(
         arms,
         key=lambda arm: (
             -metrics[arm]["overall"],
             metrics[arm]["invalid_extra_docs"],
-            metrics[arm]["mean_seconds"],
+            metrics[arm]["mean_seconds"]
+            if metrics[arm]["mean_seconds"] is not None
+            else float("inf"),
             arm,
         ),
     )

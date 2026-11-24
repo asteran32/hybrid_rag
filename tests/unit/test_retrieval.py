@@ -97,3 +97,12 @@ def test_phrase_evidence_uses_word_order_title_and_literal_identifiers():
         match_bonus("", "Look for profiling.signals", weights, ["profiling.signals"])
         == 8
     )
+
+
+def test_lexical_seed_score_does_not_depend_on_order_of_repetitions():
+    from enterprise_agent.retrieval.corpus import overlap
+
+    words = {"alpha", "beta", "gamma", "delta", "theta", "omega"}
+    first = "alpha beta gamma delta theta omega alpha alpha alpha beta beta gamma"
+    other = "omega theta delta gamma beta alpha omega omega omega theta theta delta"
+    assert overlap(words, first) == overlap(words, other) == 6.72

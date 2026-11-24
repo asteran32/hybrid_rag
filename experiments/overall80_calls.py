@@ -15,8 +15,12 @@ from enterprise_agent.generation import chat
 log = logging.getLogger(__name__)
 
 
+class ModelResponseMissing(Exception):
+    """An identical paid response is unavailable for this offline replay."""
+
+
 @contextmanager
-def cached_chat(directory: Path):
+def cached_chat(directory: Path, *, allow_new=True):
     from openai.types.chat import ChatCompletion
 
     send = chat.request_completion
@@ -31,6 +35,8 @@ def cached_chat(directory: Path):
             fcntl.flock(handle, fcntl.LOCK_EX)
             if saved.exists():
                 return ChatCompletion.model_validate_json(saved.read_bytes())
+            if not allow_new:
+                raise ModelResponseMissing(key)
             for attempt in range(5):
                 try:
                     response = send(model, payload, **options)
