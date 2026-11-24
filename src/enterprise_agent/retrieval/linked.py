@@ -17,6 +17,7 @@ from enterprise_agent.retrieval.passages import (
     _windows,
 )
 from enterprise_agent.retrieval.reranking import ScorePassages, score_passages
+from enterprise_agent.retrieval.reread import reread_passages
 from enterprise_agent.storage.corpus import terms
 from enterprise_agent.storage.corpus_links import key, references
 from enterprise_agent.storage.corpus_search import CorpusStore
@@ -98,6 +99,7 @@ def select_linked_passages(
     follow: Callable | None = None,
     link_limit: int = 2,
     score: ScorePassages = score_passages,
+    reread: bool = False,
 ) -> RankedContext:
     if min(depth, char_budget) < 1:
         raise ValueError("positive context and document depth required")
@@ -131,11 +133,15 @@ def select_linked_passages(
     for c in docs.values():
         by_doc[c.document_id].append(c)
     per_doc = {}
+    opened = {}
     table_rows = defaultdict(list)
     for did in leaders:
         # Evaluate source-aligned windows around seeds within the same structural parent.
         options = []
-        for continuous in _sections(by_doc[did]):
+        sections_for_doc = list(_sections(by_doc[did]))
+        if reread:
+            opened[did] = sections_for_doc
+        for continuous in sections_for_doc:
             if "|" in continuous.text:
                 table_rows[did].extend(table_headers(continuous))
             parents = sections(continuous.text, continuous.chunks[0].source_type)
@@ -225,12 +231,24 @@ def select_linked_passages(
         with_headers.extend(headers[:1])
         with_headers.append(w)
     passages = _pack(with_headers, char_budget)
+    added_facets, reread_candidates = (), 0
+    if reread:
+        passages, added_facets, reread_candidates = reread_passages(
+            question, passages, opened, table_rows, char_budget, score
+        )
     current = store.load_evidence(
         list({p.chunk.chunk_id for p in passages.values()}), filters
     )
     if any(current.get(p.chunk.chunk_id) != p.chunk for p in passages.values()):
         raise EvidenceChangedDuringRanking
-    return RankedContext(passages, leaders, len(candidates), link_queries)
+    return RankedContext(
+        passages,
+        leaders,
+        len(candidates),
+        link_queries,
+        added_facets,
+        reread_candidates,
+    )
 
 
 def hinted_source(question: str, filters: SearchFilter) -> str | None:
@@ -353,11 +371,29 @@ def add_missing_context(
             additions.append(p)
     if not additions:
         return initial, 1
+    protected = {
+        f.label
+        for f in mapping.facts
+        if initial.reread_facets
+        and f.label in initial.passages
+        and f.quote in initial.passages[f.label].text
+    }
+    available = budget - sum(len(initial.passages[k].text) for k in protected)
+    fitting = []
+    for p in additions:
+        if len(p.text) <= available:
+            fitting.append(p)
+            available -= len(p.text)
+    additions = fitting
+    if not additions:
+        return initial, 1
     reserve = sum(len(p.text) for p in additions)
     selected = {}
-    used = 0
+    used = sum(len(initial.passages[k].text) for k in protected)
     for label, p in initial.passages.items():
-        if used + len(p.text) <= budget - reserve:
+        if label in protected:
+            selected[label] = p
+        elif used + len(p.text) <= budget - reserve:
             selected[label] = p
             used += len(p.text)
     number = max(
@@ -374,4 +410,6 @@ def add_missing_context(
         expanded,
         initial.candidate_windows + extra.candidate_windows,
         initial.link_queries,
+        initial.reread_facets,
+        initial.reread_candidates,
     ), 1

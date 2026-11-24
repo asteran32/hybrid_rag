@@ -304,3 +304,175 @@ def test_table_column_labels_share_the_original_source_coordinates():
         [(start, end, header)] = list(table_headers(section))
         assert text[start:end].startswith("| Pro | 35 |")
         assert section.text[header.start : header.end] == "| Product | Price |"
+
+
+def test_reread_finds_duration_outside_the_seed_and_rechecks_access():
+    from enterprise_agent.retrieval.linked import select_linked_passages
+
+    intro = "For the snapshot restore time, consult the restoration procedure.\n" * 15
+    source = intro + "Service is typically restored within 40 minutes."
+    allowed = chunks("allowed", source, size=100, overlap=12)
+    hidden = chunks("hidden", "Secret record: restoration takes 5 minutes.")
+    store = Store([allowed, hidden])
+    question = "What is the typical restore time for a snapshot?"
+
+    def score(q, texts):
+        assert q == question and all("Secret record" not in t for t in texts)
+        return [4.0 if "40 minutes" in t else 1.0 for t in texts]
+
+    def select(reread):
+        return select_linked_passages(
+            question,
+            [hit(allowed[0])],
+            store,
+            FILTERS,
+            1600,
+            reread=reread,
+            score=score,
+        )
+
+    baseline, after = select(False), select(True)
+    assert "40 minutes" not in " ".join(p.text for p in baseline.passages.values())
+    assert any("40 minutes" in p.text for p in after.passages.values())
+    assert after.reread_facets == ("duration",)
+    assert (
+        after.expanded_document_ids
+        == baseline.expanded_document_ids
+        == ["dsid_allowed"]
+    )
+    assert after.link_queries == baseline.link_queries == 0
+    for label in after.passages:
+        citation = resolve_citation(PassageRef(label), after.passages, store.data)
+        assert source[citation.start_offset : citation.end_offset] == citation.quote
+    actual = store.load_evidence
+    store.load_evidence = lambda ids, filters: {
+        k: v for k, v in actual(ids, filters).items() if "40 minutes" not in v.content
+    }
+    with pytest.raises(EvidenceChangedDuringRanking):
+        select(True)
+
+
+@pytest.mark.parametrize("sep", ["\n", r"\n"])
+def test_reread_returns_a_table_row_and_its_header_once(sep):
+    from enterprise_agent.retrieval.linked import table_headers
+    from enterprise_agent.retrieval.passages import _sections
+    from enterprise_agent.retrieval.reread import reread_passages
+    from enterprise_agent.validation.citations import Passage
+
+    header, row = "| Plan | Limit |", "| Premium | 72 |"
+    text = sep.join([header, "| --- | --- |", "| Basic | 12 |", row])
+    group = chunks("price", text, size=200)
+    doc = group[0].document_id
+    section = next(_sections(group))
+    original = {"E1.1": Passage("E1.1", group[0], header, 0)}
+
+    def select(initial, budget):
+        return reread_passages(
+            "Which value is in the Premium row of the table?",
+            initial,
+            {doc: [section]},
+            {doc: list(table_headers(section))},
+            budget,
+            lambda q, texts: [3.0 if "Premium" in t else -1.0 for t in texts],
+        )
+
+    result, facets, count = select(original, 400)
+    assert count == 2 and facets == ("table",)
+    assert [p.text for p in result.values()] == [header, row]
+    assert select(result, 400)[:2] == (result, ())
+    assert select(original, 20)[:2] == (original, ())
+
+
+def test_reread_keeps_covered_duration_and_adjacent_decision_with_exact_offsets():
+    from enterprise_agent.retrieval.passages import _sections
+    from enterprise_agent.retrieval.reread import reread_passages
+    from enterprise_agent.validation.citations import Passage
+
+    time = "Wait for 10 minutes."
+    action = "We will expand the pilot."
+    condition = "Only when errors remain below the limit."
+    text = f"{time}\n\n{action}\n{condition}"
+    group = chunks("plan", text, size=200)
+    doc = group[0].document_id
+    base = {"E1.1": Passage("E1.1", group[0], time, 0)}
+    sections = {doc: list(_sections(group))}
+    result, facets, _ = reread_passages(
+        "How long do we wait and under what condition do we expand?",
+        base,
+        sections,
+        {},
+        400,
+        lambda q, texts: [2.0] * len(texts),
+    )
+    assert facets == ("condition",)
+    assert result["E1.1"] == base["E1.1"]
+    assert [p.text for p in result.values()] == [time, action + "\n" + condition]
+    assert sum(len(p.text) for p in result.values()) <= 400
+    assert reread_passages(
+        "Who owns this project?",
+        base,
+        sections,
+        {},
+        400,
+        lambda *_: pytest.fail("unrequested reranking"),
+    ) == (base, (), 0)
+
+
+def test_reread_flag_is_available_through_the_answer_contract_and_cli():
+    from pydantic import ValidationError
+
+    from enterprise_agent.cli import parser, read_query
+    from enterprise_agent.generation.contracts import AnswerRequest
+
+    args = parser().parse_args(
+        [
+            "answer",
+            "What time window?",
+            "--method",
+            "linked-phrase",
+            "--rrf-constant",
+            "10",
+            "--reread",
+        ]
+    )
+    assert read_query(args, AnswerRequest).reread
+    assert not AnswerRequest(question="Who owns it?", method="linked-phrase").reread
+    with pytest.raises(ValidationError, match="linked retrieval method"):
+        AnswerRequest(question="Who owns it?", method="keyword", reread=True)
+
+
+def test_global_followup_preserves_a_confirmed_local_quote(monkeypatch):
+    from enterprise_agent.generation.facets import Fact, FactMap
+    from enterprise_agent.retrieval import linked
+    from enterprise_agent.retrieval.corpus import CorpusKeyword
+    from enterprise_agent.retrieval.passages import RankedContext
+    from enterprise_agent.validation.citations import Passage
+
+    def record(label, doc, text):
+        return Passage(label, chunks(doc, text)[0], text, 0)
+
+    other = record("E1.1", "early", "Prior background record.")
+    local = record("E2.1", "time", "Restore within 15 minutes.")
+    new = record("E1.1", "ticket", "Only after approval.")
+    initial = RankedContext(
+        {p.label: p for p in [other, local]},
+        ["dsid_early", "dsid_time"],
+        2,
+        reread_facets=("duration",),
+        reread_candidates=3,
+    )
+    mapping = FactMap(
+        facts=[Fact(aspect="duration", label=local.label, quote=local.text)],
+        missing=["approval"],
+    )
+    monkeypatch.setattr(CorpusKeyword, "search", lambda *args: [])
+    monkeypatch.setattr(
+        linked,
+        "select_linked_passages",
+        lambda *args, **kwargs: RankedContext({new.label: new}, ["dsid_ticket"], 1),
+    )
+    result, queries = linked.add_missing_context(
+        "How long, and whose approval?", mapping, initial, None, FILTERS, 50
+    )
+    assert queries == 1 and result.reread_facets == ("duration",)
+    assert [p.text for p in result.passages.values()] == [local.text, new.text]

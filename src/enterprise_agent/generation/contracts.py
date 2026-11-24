@@ -7,6 +7,7 @@ from pydantic import (
     JsonValue,
     StringConstraints,
     computed_field,
+    model_validator,
 )
 
 from enterprise_agent.agent.contracts import AgentTrace
@@ -56,6 +57,17 @@ class AnswerRequest(SearchRequest):
     document_depth: int = Field(default=10, ge=1, le=20)
     context_chars: int = Field(default=12000, ge=1, le=12000)
     top_k: int = Field(default=5, ge=1, le=20)
+    reread: bool = False
+
+    @model_validator(mode="after")
+    def check_reread_method(self):
+        if self.reread and self.method not in {
+            "linked",
+            "linked-mapped",
+            "linked-phrase",
+        }:
+            raise ValueError("reread requires a linked retrieval method")
+        return self
 
 
 class DraftClaim(BaseModel):

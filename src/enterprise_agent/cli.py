@@ -83,6 +83,11 @@ def parser() -> argparse.ArgumentParser:
         "answer", help="generate an answer with verified source citations"
     )
     answer.add_argument(
+        "--reread",
+        action="store_true",
+        help="look for missing durations, decision conditions and table values in the opened documents",
+    )
+    answer.add_argument(
         "--document-depth",
         type=positive,
         default=10,
@@ -286,7 +291,11 @@ Query = TypeVar("Query", bound=SearchRequest)
 def read_query(args: argparse.Namespace, schema: type[Query]) -> Query:
     return schema(
         **(
-            {"document_depth": args.document_depth, "context_chars": args.context_chars}
+            {
+                "document_depth": args.document_depth,
+                "context_chars": args.context_chars,
+                "reread": args.reread,
+            }
             if schema is AnswerRequest
             else {}
         ),

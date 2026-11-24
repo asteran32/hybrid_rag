@@ -35,6 +35,8 @@ class RankedContext:
     expanded_document_ids: list[str]
     candidate_windows: int
     link_queries: int = 0
+    reread_facets: tuple[str, ...] = ()
+    reread_candidates: int = 0
 
 
 @dataclass

@@ -119,6 +119,7 @@ def answer_corpus(
                 depth=depth,
                 link_limit=(1 if mapped else 2) - used,
                 follow=partial(resolve_reference, store) if follow_links else None,
+                reread=request.reread,
             )
         else:
             context = select_hybrid_passages(
