@@ -27,7 +27,7 @@ if __name__ == "__main__":
         cases = []
         for q in dev_questions():
             start = perf_counter()
-            hits = store.lexical(q["question"], 50, SearchFilter())
+            hits = store.lexical(q["question"], 500, SearchFilter())
             docs = {
                 r["row_id"]: r["document_id"]
                 for r in store.rows("row_id", [n for n, _ in hits], SearchFilter())
@@ -37,7 +37,7 @@ if __name__ == "__main__":
             recall = (
                 {
                     str(k): len(gold.intersection(ids[:k])) / len(gold)
-                    for k in (1, 5, 10, 20, 50)
+                    for k in (1, 5, 10, 20, 50, 100, 200, 500)
                 }
                 if gold
                 else {}
