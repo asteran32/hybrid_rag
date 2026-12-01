@@ -6,8 +6,18 @@ from typing import Literal, Protocol, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
-DEFAULT_MODEL = "minishlab/potion-base-8M"
-DEFAULT_REVISION = "bf8b056651a2c21b8d2565580b8569da283cab23"
+MODEL2VEC_MODEL = "minishlab/potion-base-8M"
+MODEL2VEC_REVISION = "bf8b056651a2c21b8d2565580b8569da283cab23"
+QWEN3_MODEL = "onnx-community/Qwen3-Embedding-0.6B-ONNX"
+QWEN3_REVISION = "c25a394dd583836952667c12f008335071b3f43d"
+QWEN3_DIMENSIONS = 1024
+QWEN3_QUERY_INSTRUCTION = (
+    "Given a web search query, retrieve relevant passages that answer the query"
+)
+DEFAULT_PROVIDER = "qwen3"
+DEFAULT_MODEL = QWEN3_MODEL
+DEFAULT_REVISION = QWEN3_REVISION
+DEFAULT_DIMENSIONS = QWEN3_DIMENSIONS
 BGE_MODEL = "Xenova/bge-m3"
 BGE_REVISION = "4de13258303883538bd53b696b452bf8099f0858"
 
@@ -36,6 +46,11 @@ class ModelSpec(BaseModel):
             else content
         )
 
+    def query(self, text: str) -> str:
+        if self.provider == "qwen3":
+            return f"Instruct: {QWEN3_QUERY_INSTRUCTION}\nQuery:{text}"
+        return text
+
     @property
     def key(self) -> str:
         return self.model_dump_json()
@@ -50,11 +65,19 @@ class ModelSpec(BaseModel):
             raise ValueError(
                 "the BGE adapter uses the pinned 1024-dimensional BGE-M3 ONNX graph"
             )
-        if self.provider == "model2vec" and not re.fullmatch(
+        if self.provider in {"model2vec", "qwen3"} and not re.fullmatch(
             "[a-f0-9]{40}", self.revision or ""
         ):
             raise ValueError(
                 "configure the local model's EMBEDDING_REVISION (Hub commit hash)"
+            )
+        if (
+            self.provider == "qwen3"
+            and self.model == QWEN3_MODEL
+            and self.dimensions > QWEN3_DIMENSIONS
+        ):
+            raise ValueError(
+                f"{QWEN3_MODEL} supports at most {QWEN3_DIMENSIONS} dimensions"
             )
         if self.provider == "openai":
             if self.revision:
@@ -231,11 +254,102 @@ class BGEEmbeddings:
         return result
 
 
+class Qwen3Embeddings:
+    def __init__(self, spec: ModelSpec):
+        try:
+            import numpy as np
+            import onnxruntime as ort
+            from tokenizers import Tokenizer
+        except ImportError as exc:
+            raise ValueError(
+                "install the answer extra with uv sync --extra answer to use Qwen3 embeddings"
+            ) from exc
+        from huggingface_hub import snapshot_download
+
+        files = ["tokenizer.json", "onnx/model_int8.onnx"]
+        local = os.getenv("QWEN3_MODEL_DIR")
+        root = (
+            Path(local)
+            if local
+            else Path(
+                snapshot_download(
+                    spec.model, revision=spec.revision, allow_patterns=files
+                )
+            )
+        )
+        graph = (
+            root / Path(files[1]).name
+            if local and (root / Path(files[1]).name).exists()
+            else root / files[1]
+        )
+        self.spec = spec
+        self.tokenizer = Tokenizer.from_file(str(root / files[0]))
+        self.tokenizer.enable_truncation(max_length=512)
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 2
+        options.enable_cpu_mem_arena = False
+        options.enable_mem_pattern = False
+        self.session = ort.InferenceSession(
+            str(graph), options, providers=["CPUExecutionProvider"]
+        )
+        input_specs = self.session.get_inputs()
+        self._has_position_ids = any(inp.name == "position_ids" for inp in input_specs)
+        self._empty_kv = {
+            inp.name: np.zeros(
+                (1, int(inp.shape[1]), 0, int(inp.shape[3])),
+                dtype=np.float16 if inp.type == "tensor(float16)" else np.float32,
+            )
+            for inp in input_specs
+            if inp.name.startswith("past_key_values.")
+        }
+        outputs = self.session.get_outputs()
+        self._output_name = (
+            "last_hidden_state"
+            if any(out.name == "last_hidden_state" for out in outputs)
+            else outputs[0].name
+        )
+        hidden_dim = next(
+            (out.shape[-1] for out in outputs if out.name == self._output_name), None
+        )
+        if isinstance(hidden_dim, int) and spec.dimensions > hidden_dim:
+            raise ValueError(
+                f"model has {hidden_dim} dimensions; configured {spec.dimensions}"
+            )
+
+    def embed_array(self, texts: list[str]):
+        import numpy as np
+
+        dims = self.spec.dimensions
+        if not texts:
+            return np.empty((0, dims), dtype=np.float32)
+        # Encode one sequence at a time so INT8 dynamic activation scales are independent of batch neighbors.
+        vectors = np.empty((len(texts), dims), dtype=np.float32)
+        for index, text in enumerate(texts):
+            encoded = self.tokenizer.encode(text)
+            input_ids = np.asarray([encoded.ids], dtype=np.int64)
+            attention_mask = np.asarray([encoded.attention_mask], dtype=np.int64)
+            inputs = {"input_ids": input_ids, "attention_mask": attention_mask}
+            if self._has_position_ids:
+                inputs["position_ids"] = np.arange(len(encoded.ids), dtype=np.int64)[
+                    None, :
+                ]
+            if self._empty_kv:
+                inputs.update(self._empty_kv)
+            output = self.session.run([self._output_name], inputs)[0]
+            pooled = output[0, -1, :dims] if output.ndim == 3 else output[0, :dims]
+            vec = np.asarray(pooled, dtype=np.float32)
+            vectors[index] = vec / max(float(np.linalg.norm(vec)), 1e-12)
+        return vectors
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        return self.embed_array(texts).tolist()
+
+
 def configured_embedder(
     *, default_input: Literal["body", "title_body"] = "body"
 ) -> Embedder:
-    name = os.getenv("EMBEDDING_PROVIDER", "model2vec")
-    if name not in {"openai", "model2vec", "bge"}:
+    name = os.getenv("EMBEDDING_PROVIDER", DEFAULT_PROVIDER)
+    if name not in {"qwen3", "openai", "model2vec", "bge"}:
         raise ValueError(f"unknown embedding provider: {name}")
     passage_input = os.getenv("EMBEDDING_INPUT") or default_input
     if name == "bge":
@@ -248,12 +362,25 @@ def configured_embedder(
                 passage_input=passage_input,
             )
         )
+    if name == "qwen3":
+        model = os.getenv("EMBEDDING_MODEL") or QWEN3_MODEL
+        revision = os.getenv("EMBEDDING_REVISION") or (
+            QWEN3_REVISION if model == QWEN3_MODEL else None
+        )
+        spec = ModelSpec(
+            provider=name,
+            model=model,
+            revision=revision,
+            dimensions=int(os.getenv("EMBEDDING_DIMENSIONS") or QWEN3_DIMENSIONS),
+            passage_input=passage_input,
+        )
+        return Qwen3Embeddings(spec)
     local = name == "model2vec"
     model = os.getenv("EMBEDDING_MODEL") or (
-        DEFAULT_MODEL if local else "text-embedding-3-small"
+        MODEL2VEC_MODEL if local else "text-embedding-3-small"
     )
     revision = os.getenv("EMBEDDING_REVISION") or (
-        DEFAULT_REVISION if local and model == DEFAULT_MODEL else None
+        MODEL2VEC_REVISION if local and model == MODEL2VEC_MODEL else None
     )
     spec = ModelSpec(
         provider=name,

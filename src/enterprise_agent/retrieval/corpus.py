@@ -125,7 +125,7 @@ class CorpusRetriever:
             else self.store.lexical(query, depth, filters)
         )
         provider = self.dense.provider
-        question = vectors(provider, [query])
+        question = vectors(provider, [provider.spec.query(query)])
         ann = self.dense.candidates(question, dense_pool(depth), filters)
         ids = list(dict.fromkeys([n for n, _ in lex] + [r["row_id"] for r in ann]))
         docs = {}

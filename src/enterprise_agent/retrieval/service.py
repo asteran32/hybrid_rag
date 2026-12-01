@@ -38,7 +38,7 @@ class DenseRetriever:
         self, query: str, k: int = 10, filters: SearchFilter | None = None
     ) -> list[SearchHit]:
         _validate(query, k)
-        (vector,) = checked_vectors(self.provider, [query])
+        (vector,) = checked_vectors(self.provider, [self.provider.spec.query(query)])
         return self.store.vector(vector, self.provider.spec.key, k, filters)
 
 

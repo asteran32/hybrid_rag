@@ -61,7 +61,7 @@ def run(strategy: str, headings=False) -> None:
                 )
         store = SearchStore(db)
         lex = [[h.chunk_id for h in store.keyword(q, 50, None)] for q in queries]
-    texts = queries + [v[2] for v in chunks]
+    texts = [model.spec.query(q) for q in queries] + [v[2] for v in chunks]
     key = hashlib.sha256(
         json.dumps([model.spec.key, settings.model_dump(), texts]).encode()
     ).hexdigest()
