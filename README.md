@@ -34,7 +34,7 @@ pgvector를 설치한 별도 PostgreSQL 데이터베이스에서 다음 명령�
 ```bash
 export DATABASE_URL=postgresql:///enterprise_rag_full80
 export CORPUS_DATASET="$PWD/EnterpriseRAG-Bench"
-export EMBEDDING_PROVIDER=model2vec EMBEDDING_INPUT=title_body
+export EMBEDDING_PROVIDER=qwen3 EMBEDDING_INPUT=title_body
 .venv/bin/enterprise-agent build-corpus --input "$CORPUS_DATASET"
 .venv/bin/enterprise-agent build-corpus-links --input "$CORPUS_DATASET"
 .venv/bin/enterprise-agent build-corpus-vectors --input "$CORPUS_DATASET"
@@ -167,7 +167,7 @@ flowchart TD
 | `src/enterprise_agent/models.py` | Pydantic 문서, 청크, 검색 결과와 필터 |
 | `src/enterprise_agent/ingestion/` | 스트리밍 로더, 정규화, 문자 단위 청크 분할, 배치 수집 |
 | `src/enterprise_agent/storage/` | PostgreSQL 스키마, 멱등 저장, pgvector 캐시, 검색 SQL과 코퍼스 스냅샷 |
-| `src/enterprise_agent/embeddings.py` | 공통 임베딩 인터페이스, Model2Vec 및 OpenAI 어댑터 |
+| `src/enterprise_agent/embeddings.py` | 공통 임베딩 인터페이스, Qwen3-Embedding, Model2Vec, BGE-M3 및 OpenAI 어댑터 |
 | `src/enterprise_agent/retrieval/` | 공통 `search(query, k, filters)` 인터페이스와 RRF |
 | `src/enterprise_agent/generation/` | 근거 선택, 구조화된 답변 생성, 부분 답변·보류 판정 |
 | `src/enterprise_agent/agent/` | LangGraph의 계획·검색·근거 검토·재검색 분기, OpenAI 호출 예산과 요청별 실행 기록 |
@@ -206,7 +206,7 @@ uv run enterprise-agent build-index --kind dense --max-chunks 1248 --batch-size 
 - 배치 단위로 커밋하고 파일 경로와 오류를 기록합니다. 경로가 다른 문서가 같은 ID를 사용하면 충돌로 보고합니다. JSON 통계의 `seen`, `written`, `unchanged`, `errors`는 문서 수이고 `chunks_written`은 이번에 저장한 문서들의 청크 수입니다. 오류가 있으면 CLI가 종료 코드 1을 반환합니다.
 - 임베딩은 별도 명령으로 실행합니다. `--max-chunks`는 호출당 새로 임베딩할 최대 청크 수이며 기본값은 100입니다. 모델·리비전·차원·청크 ID가 일치하면 재사용합니다. 변경된 본문을 재수집하면 오래된 청크와 해당 임베딩을 함께 정리합니다.
 
-기본 의미 검색 모델은 `minishlab/potion-base-8M`(256차원)입니다. 첫 실행에 고정 리비전의 가중치를 내려받고 로컬 CPU에서 인코딩합니다. 캐시를 준비한 뒤 `HF_HUB_OFFLINE=1`로 실행할 수 있습니다. OpenAI 사용 시 `uv sync --extra openai` 후 `.env`에 `EMBEDDING_PROVIDER=openai`, `EMBEDDING_MODEL=text-embedding-3-small`, `EMBEDDING_DIMENSIONS=1536`, 빈 `EMBEDDING_REVISION=` 및 `OPENAI_API_KEY`를 설정합니다. 인덱싱과 질의 인코딩에 해당 계정 요금이 적용됩니다. 평가에서는 질문당 C1·C2가 각각 한 번 질의를 인코딩합니다.
+기본 의미 검색 모델은 `onnx-community/Qwen3-Embedding-0.6B-ONNX`(기본 1,024차원, Matryoshka 차원 축소 지원)입니다. 첫 실행에 고정 리비전의 INT8 ONNX 가중치를 내려받고 로컬 CPU에서 인코딩하며, 질의에는 검색 지시문 접두사를 자동 적용합니다(`uv sync --extra answer` 필요). 캐시를 준비한 뒤 `HF_HUB_OFFLINE=1`로 실행할 수 있습니다. 기존 경량 인덱스를 재사용하려면 `EMBEDDING_PROVIDER=model2vec`, `EMBEDDING_MODEL=minishlab/potion-base-8M`, `EMBEDDING_DIMENSIONS=256`을 지정합니다. OpenAI 사용 시 `uv sync --extra openai` 후 `.env`에 `EMBEDDING_PROVIDER=openai`, `EMBEDDING_MODEL=text-embedding-3-small`, `EMBEDDING_DIMENSIONS=1536`, 빈 `EMBEDDING_REVISION=` 및 `OPENAI_API_KEY`를 설정합니다. 인덱싱과 질의 인코딩에 해당 계정 요금이 적용됩니다. 평가에서는 질문당 C1·C2가 각각 한 번 질의를 인코딩합니다.
 
 ### 3. 검색
 
@@ -271,6 +271,8 @@ curl -sS http://127.0.0.1:8000/answer \
 생성된 각 주장은 별도 모델이 인용 구간과 대조합니다. 인용에 실제로 등장하는 숫자와 영문 대문자 약어, 주장을 지지하는 발췌문, 같은 검색 결과 안의 반대 근거를 검사합니다. `unsupported_claim`은 이 검사를 통과하지 못한 주장이 있다는 뜻입니다. NLI 검증기는 고정 리비전의 mDeBERTa 비양자화 ONNX 모델(약 1.12 GB)을 CPU에서 실행합니다. 오프라인 하이브리드 답변은 아래 명령으로 검증기와 재정렬기(약 91 MB)를 준비하고, 검색 모델도 미리 받은 뒤 `HF_HUB_OFFLINE=1`을 설정합니다. [검증 모델](https://huggingface.co/MoritzLaurer/mDeBERTa-v3-base-mnli-xnli)
 
 ```bash
+uv run --locked hf download onnx-community/Qwen3-Embedding-0.6B-ONNX \
+  tokenizer.json onnx/model_int8.onnx --revision c25a394dd583836952667c12f008335071b3f43d
 uv run --locked hf download MoritzLaurer/mDeBERTa-v3-base-mnli-xnli \
   config.json tokenizer.json onnx/model.onnx --revision 8adb042d524ecd5c26d3e3ba0e3fbcf7e2d0864c
 uv run --locked hf download cross-encoder/ms-marco-MiniLM-L6-v2 \
