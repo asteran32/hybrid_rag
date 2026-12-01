@@ -473,6 +473,7 @@ Phase 4 파일럿에서 정답 문서가 DB에 있는 24문항의 Recall@10은 �
 
 ### Phase 5 — Evaluation & Optimization
 
+- [ ] 전체 코퍼스(511,958문서) `Qwen3-Embedding-0.6B` 벡터 재색인 (`build-corpus-vectors`, CUDA GPU 권장)
 - [ ] C0~C3 고정 실험 설정 작성
 - [ ] Retrieval / Answer / Citation / Recovery 평가
 - [ ] Latency, Token Usage, Cost 및 Tool Calls 분석
@@ -505,6 +506,39 @@ Codex 작업 시 다음 원칙을 적용합니다.
 - 원문 일치와 열람 범위는 DB에서 확인합니다. 주장의 의미, 답변의 충분성, 의미상 충돌 여부는 생성·검증 모델이 판단합니다. 실제 표본에서도 원문에 답이 있는 질문을 보류한 사례가 있습니다.
 - Prompt Injection 방어를 위해 검색 문서 내용을 시스템·개발자 지침으로 실행하지 않습니다.
 - 향후 실제 기업 데이터와 연결할 때는 수집 및 검색 계층에서 사용자별 접근 제어(ACL)를 강제하고 별도 보안 평가를 수행해야 합니다.
+
+## Qwen3-Embedding 재색인 최소 하드웨어 자원 및 추정 시간
+
+전체 코퍼스(**511,958문서 / 2,730,294 구조 청크**)를 `Qwen3-Embedding-0.6B`로 재색인(`build-corpus-vectors`)할 때 필요한 최소·권장 자원과 환경별 추정 소요 시간입니다. 기존 BM25(`build-corpus`)와 링크(`build-corpus-links`) 색인은 그대로 재사용하며, 벡터 색인은 배치 단위로 중단 지점부터 재개할 수 있습니다. [180문서 표본 실측 보고서](experiments/qwen3-embedding-pilot30.md)
+
+### 현재 로컬 PostgreSQL 데이터베이스 상태
+
+| 데이터베이스 | 문서 / 청크 수 | 구축된 색인 | 현재 벡터 모델 | Qwen3 벡터 상태 |
+|---|---:|---|---|---|
+| `enterprise_rag_full80` | **511,958문서** / 2,730,294 구조 청크 | BM25(`corpus_postings`), 링크(`corpus_keys`), 이진 HNSW(`corpus_vec_a79809ca58cd5c16e9b499de`) | `Model2Vec` (`potion-base-8M`, 256차원) | **미구축** (`build-corpus-vectors` 필요) |
+| `enterprise_rag_phase12_sample` | **180문서** / 1,248청크 | 문서·청크·FTS·임베딩(`chunk_embeddings`) | `Model2Vec` (`potion-base-8M`, 256차원) | **미구축** (`build-index --kind dense` 필요) |
+
+- `enterprise_rag_full80`은 문서 경로·원본 SHA-256·BM25·링크·벡터를 DB에 저장하고, 원문 텍스트는 로컬 `EnterpriseRAG-Bench/generated_data/sources/` 파일에서 읽어옵니다.
+- 새 `Qwen3-Embedding` 벡터 테이블을 구축해도 기존 `Model2Vec` 색인과 별도 테이블/키로 공존합니다. 재색인 전까지 기존 전체 DB를 사용하려면 `EMBEDDING_PROVIDER=model2vec`을 지정합니다.
+
+### 최소 · 권장 하드웨어 자원 (전체 511,958문서 기준)
+
+| 항목 | 최소 사양 | 권장 사양 | 비고 |
+|---|---|---|---|
+| **GPU (VRAM)** | NVIDIA GPU **6~8 GB VRAM** *(CUDA FP16)* | **12 GB VRAM 이상** (예: RTX 3060 12 GB) | Qwen3-0.6B FP16 가중치 약 1.2 GB + 배치 활성화 메모리. CPU 단독 전체 색인은 비권장 |
+| **시스템 RAM** | **16 GB** | **32 GB 이상** | PostgreSQL HNSW 구축(`maintenance_work_mem`) 및 모델 적재 여유. 8 GB 환경은 180문서 표본 테스트만 권장 |
+| **디스크 여유 공간** | **10 GB 이상** *(이진 HNSW 기준)* | **20~30 GB 이상** | 1,024-bit 이진 테이블·HNSW 약 3~4 GB + PostgreSQL WAL/임시 공간 + 모델 캐시(0.6~1.2 GB). `halfvec` 확장 시 15~25 GB 추가 필요 |
+| **OS** | Linux / Windows WSL2(Ubuntu) / macOS | Linux 또는 WSL2 (CUDA 사용 시) | 실험 스크립트의 `fcntl` 잠금 때문에 Windows는 WSL2 필요 |
+
+### 환경별 추정 소요 시간
+
+| 대상 규모 | 실행 환경 | 처리 속도 (실측/추정) | 추정 소요 시간 | 비고 |
+|---|---|---:|---:|---|
+| **180문서 표본** (1,382청크) | Apple M3 CPU (ONNX INT8, 2스레드) | **2.65청크/초** *(실측)* | **약 8~10분** | `overall80_embeddings.py` 596.1초 실측 |
+| **전체 51만 문서** (2,730,294청크) | Apple M3 CPU 단일 프로세스 (ONNX INT8) | 2.65청크/초 *(실측 외삽)* | **약 286시간 (약 12일)** | 비현실적 (8 GB RAM·저용량 디스크 환경 불가) |
+| **전체 51만 문서** (2,730,294청크) | Apple M3 32 GB CPU 병렬 (ONNX INT8) | ~8~12청크/초 *(추정)* | **약 2.5~4일** | PyTorch MPS/MLX GPU 전환 시 약 12~24시간 |
+| **전체 51만 문서** (2,730,294청크) | **RTX 3060 12 GB** (CUDA FP16 배치) | ~100~250청크/초 *(추정)* | **약 3~7시간** | 로컬 실행 API 비용 **$0** *(CUDA provider 적용 시)* |
+| **전체 51만 문서** (2,730,294청크) | 클라우드 GPU (RTX 4090 / A100, FP16 배치) | ~500~1,000+청크/초 *(추정)* | **약 45분~1.5시간** | 일회성 대여 비용 약 $1~2 수준 |
 
 ## References
 
