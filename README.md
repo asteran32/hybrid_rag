@@ -191,6 +191,31 @@ uv run enterprise-agent init-db
 
 기존 PostgreSQL을 사용하려면 서버에 pgvector 확장을 설치하고 전용 빈 데이터베이스를 준비한 뒤, `.env`의 `DATABASE_URL`을 지정하고 `init-db`를 실행합니다. 초기화 계정에는 테이블과 `vector` 확장을 만들 권한이 필요합니다. 통합 테스트는 `TEST_DATABASE_URL`에 임시 스키마를 만들고 실행 후 제거합니다.
 
+#### NVIDIA CUDA GPU 환경 (선택)
+
+Linux 또는 Windows WSL2(Ubuntu)의 NVIDIA GPU(예: RTX 3060 12 GB)에서 로컬 모델 추론을 준비할 수 있습니다. 실험 스크립트가 POSIX `fcntl` 잠금을 사용하므로 Windows에서는 네이티브 Python 대신 **WSL2** 사용을 권장합니다.
+
+1. 호스트에 NVIDIA 드라이버가 설치되어 있고 `nvidia-smi`에서 GPU와 CUDA 버전을 확인할 수 있어야 합니다.
+2. 기본 가상환경을 만든 뒤 CPU용 `onnxruntime`을 CUDA 12용 `onnxruntime-gpu`로 교체합니다. 시스템에 CUDA 12·cuDNN 9 런타임이 없다면 `nvidia-cublas-cu12`, `nvidia-cudnn-cu12` 패키지를 함께 설치합니다.
+
+```bash
+uv sync --locked --python 3.11 --all-extras
+uv pip uninstall onnxruntime
+uv pip install onnxruntime-gpu nvidia-cublas-cu12 nvidia-cudnn-cu12
+```
+
+3. `CUDAExecutionProvider` 인식을 확인합니다.
+
+```bash
+.venv/bin/python -c "import onnxruntime as ort; print(ort.get_available_providers())"
+```
+
+출력 목록에 `'CUDAExecutionProvider'`가 포함되면 CUDA 런타임 준비가 끝난 것입니다.
+
+- 로컬 `llama-server`(`ANSWER_PROVIDER=local`)로 답변 모델을 실행할 때는 `-ngl 99` 옵션을 추가해 모델 레이어를 GPU에 올립니다.
+- 현재 저장소의 ONNX 로더(`src/enterprise_agent/embeddings.py`, `src/enterprise_agent/retrieval/reranking.py`, `src/enterprise_agent/validation/entailment.py`)는 기본값으로 `providers=["CPUExecutionProvider"]`를 지정합니다. 로컬 임베딩·재정렬·검증을 GPU에서 실행하려면 해당 세션 생성부에 `["CUDAExecutionProvider", "CPUExecutionProvider"]`를 적용해야 합니다.
+- 로컬 CUDA 실행에는 별도의 API 비용이 들지 않습니다(OpenAI 답변·공식 채점을 사용할 때만 API 요금 발생).
+
 ### 2. 데이터 준비와 수집
 
 이 체크아웃에서는 `EnterpriseRAG-Bench/generated_data/sources/`를 바로 사용할 수 있습니다. 다른 환경에서는 공식 배포본을 `data/raw/`에 풀고, 아홉 소스 디렉터리의 상위 경로나 단일 소스 경로를 `--input`에 넣습니다. 질문 JSONL은 평가 명령에서만 지정합니다.
@@ -206,7 +231,7 @@ uv run enterprise-agent build-index --kind dense --max-chunks 1248 --batch-size 
 - 배치 단위로 커밋하고 파일 경로와 오류를 기록합니다. 경로가 다른 문서가 같은 ID를 사용하면 충돌로 보고합니다. JSON 통계의 `seen`, `written`, `unchanged`, `errors`는 문서 수이고 `chunks_written`은 이번에 저장한 문서들의 청크 수입니다. 오류가 있으면 CLI가 종료 코드 1을 반환합니다.
 - 임베딩은 별도 명령으로 실행합니다. `--max-chunks`는 호출당 새로 임베딩할 최대 청크 수이며 기본값은 100입니다. 모델·리비전·차원·청크 ID가 일치하면 재사용합니다. 변경된 본문을 재수집하면 오래된 청크와 해당 임베딩을 함께 정리합니다.
 
-기본 의미 검색 모델은 `onnx-community/Qwen3-Embedding-0.6B-ONNX`(기본 1,024차원, Matryoshka 차원 축소 지원)입니다. 첫 실행에 고정 리비전의 INT8 ONNX 가중치를 내려받고 로컬 CPU에서 인코딩하며, 질의에는 검색 지시문 접두사를 자동 적용합니다(`uv sync --extra answer` 필요). 캐시를 준비한 뒤 `HF_HUB_OFFLINE=1`로 실행할 수 있습니다. 기존 경량 인덱스를 재사용하려면 `EMBEDDING_PROVIDER=model2vec`, `EMBEDDING_MODEL=minishlab/potion-base-8M`, `EMBEDDING_DIMENSIONS=256`을 지정합니다. OpenAI 사용 시 `uv sync --extra openai` 후 `.env`에 `EMBEDDING_PROVIDER=openai`, `EMBEDDING_MODEL=text-embedding-3-small`, `EMBEDDING_DIMENSIONS=1536`, 빈 `EMBEDDING_REVISION=` 및 `OPENAI_API_KEY`를 설정합니다. 인덱싱과 질의 인코딩에 해당 계정 요금이 적용됩니다. 평가에서는 질문당 C1·C2가 각각 한 번 질의를 인코딩합니다.
+기본 의미 검색 모델은 `onnx-community/Qwen3-Embedding-0.6B-ONNX`(기본 1,024차원, Matryoshka 차원 축소 지원)입니다. 첫 실행에 고정 리비전의 INT8 ONNX 가중치를 내려받고 로컬 CPU에서 인코딩하며, 질의에는 검색 지시문 접두사를 자동 적용합니다(`uv sync --extra answer` 필요). 캐시를 준비한 뒤 `HF_HUB_OFFLINE=1`로 실행할 수 있습니다. [Qwen3-Embedding 180문서 표본 비교 보고서](experiments/qwen3-embedding-pilot30.md) 기존 경량 인덱스를 재사용하려면 `EMBEDDING_PROVIDER=model2vec`, `EMBEDDING_MODEL=minishlab/potion-base-8M`, `EMBEDDING_DIMENSIONS=256`을 지정합니다. OpenAI 사용 시 `uv sync --extra openai` 후 `.env`에 `EMBEDDING_PROVIDER=openai`, `EMBEDDING_MODEL=text-embedding-3-small`, `EMBEDDING_DIMENSIONS=1536`, 빈 `EMBEDDING_REVISION=` 및 `OPENAI_API_KEY`를 설정합니다. 인덱싱과 질의 인코딩에 해당 계정 요금이 적용됩니다. 평가에서는 질문당 C1·C2가 각각 한 번 질의를 인코딩합니다.
 
 ### 3. 검색
 
