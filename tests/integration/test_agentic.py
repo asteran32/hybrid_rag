@@ -79,7 +79,7 @@ def decisions(db, documents, embedder, monkeypatch, classify_fixture):
     ingest(db, documents, ChunkSettings(), limit=2, batch_size=2)
     index_embeddings(db, embedder, max_chunks=2, batch_size=2)
     fake = Decisions()
-    monkeypatch.setattr(runtime, "OpenAIPlanner", lambda budget: fake)
+    monkeypatch.setattr(runtime, "ClaudePlanner", lambda budget: fake)
     monkeypatch.setattr(runtime, "classify_local", classify_fixture)
     monkeypatch.setattr(tools, "configured_embedder", lambda: embedder)
     return fake
@@ -239,7 +239,7 @@ def test_revoke_after_review_stops_before_using_derived_query(db, decisions):
 
 
 def test_no_access_and_zero_budget_end_before_model_or_tool_dispatch(db, monkeypatch):
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     denied = runtime.run_agent(
         db, REQUEST, AnswerScope(source_types=()), want_answer=True
     )

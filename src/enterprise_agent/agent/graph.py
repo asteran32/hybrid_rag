@@ -13,7 +13,7 @@ from enterprise_agent.agent.contracts import (
     StopReason,
     ToolCall,
 )
-from enterprise_agent.agent.planning import Followup, OpenAIPlanner, Review
+from enterprise_agent.agent.planning import ClaudePlanner, Followup, Review
 from enterprise_agent.agent.tools import SearchTools
 from enterprise_agent.generation.contracts import GroundedAnswer, SearchRequest
 from enterprise_agent.generation.service import (
@@ -79,7 +79,7 @@ def run_graph(
     *,
     want_answer: bool,
     budget: Budget,
-    planner: OpenAIPlanner,
+    planner: ClaudePlanner,
     tools: SearchTools,
     store: EvidenceStore,
     classify: Classifier,

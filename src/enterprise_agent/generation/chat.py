@@ -1,6 +1,7 @@
 import json
 import os
-from typing import TYPE_CHECKING, TypeVar
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal, TypeVar
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ValidationError
@@ -22,9 +23,11 @@ from enterprise_agent.generation.prompt import (
 )
 
 if TYPE_CHECKING:
+    from anthropic.types import Message
     from openai.types.chat import ChatCompletion
 
 MAX_OUTPUT_TOKENS = 1200
+DEFAULT_ANTHROPIC_MODEL = "claude-haiku-5-5"
 
 
 class GenerationUnavailable(RuntimeError):
@@ -65,7 +68,7 @@ def repair_claims(
     return read_repair(*_completion(repair_payload(question, claims, passages)))
 
 
-def _completion(payload: dict) -> tuple["ChatCompletion", str, str]:
+def _completion(payload: dict) -> tuple["ChatCompletion | Message", str, str]:
     provider = os.getenv("ANSWER_PROVIDER") or "local"
     model = (os.getenv("ANSWER_MODEL") or "").strip()
     if provider == "local":
@@ -81,27 +84,21 @@ def _completion(payload: dict) -> tuple["ChatCompletion", str, str]:
             )
         model = model or "local-model"
         api_key = "local"
-    elif provider == "openai":
-        base_url = "https://api.openai.com/v1"
-        api_key = os.getenv("OPENAI_API_KEY")
-        if not model or not api_key:
-            raise GenerationUnavailable(
-                "configure ANSWER_MODEL and OPENAI_API_KEY for OpenAI generation"
-            )
+    elif provider == "anthropic":
+        model = model or DEFAULT_ANTHROPIC_MODEL
+        response = request_message(
+            model, payload, max_tokens=MAX_OUTPUT_TOKENS, timeout=90.0
+        )
+        return response, provider, model
     else:
-        raise GenerationUnavailable("ANSWER_PROVIDER must be local or openai")
+        raise GenerationUnavailable("ANSWER_PROVIDER must be local or anthropic")
     # llama.cpp implements the legacy Chat Completions token-limit parameter.
-    limits = (
-        {"max_tokens": MAX_OUTPUT_TOKENS, "temperature": 0}
-        if provider == "local"
-        else {"max_completion_tokens": MAX_OUTPUT_TOKENS}
-    )
     response = request_completion(
         model,
         payload,
         base_url=base_url,
         api_key=api_key,
-        limits=limits,
+        limits={"max_tokens": MAX_OUTPUT_TOKENS, "temperature": 0},
         timeout=90.0,
     )
     return response, provider, model
@@ -181,15 +178,97 @@ def request_completion(
         ) from None
 
 
+def request_message(
+    model: str, payload: dict, *, max_tokens: int, timeout: float
+) -> "Message":
+    """Send a structured_payload() request to the Anthropic Messages API."""
+    try:
+        import anthropic
+    except ImportError as exc:
+        raise GenerationUnavailable(
+            "install the answer dependencies with uv sync --extra answer"
+        ) from exc
+
+    system, *messages = payload["messages"]
+    schema = payload["response_format"]["json_schema"]["schema"]
+    try:
+        # Credentials resolve from ANTHROPIC_API_KEY or an `ant auth login` profile.
+        with anthropic.Anthropic(max_retries=0, timeout=timeout) as client:
+            return client.messages.create(
+                model=model,
+                max_tokens=max_tokens,
+                system=system["content"],
+                messages=messages,
+                # The output limits leave no room for reasoning tokens.
+                thinking={"type": "disabled"},
+                output_config={
+                    "format": {
+                        "type": "json_schema",
+                        # Moves unsupported constraints (e.g. maxItems) into
+                        # descriptions; responses are still validated by Pydantic.
+                        "schema": anthropic.transform_schema(schema),
+                    }
+                },
+            )
+    except anthropic.APIStatusError as exc:
+        raise GenerationUnavailable(
+            f"answer provider failed ({type(exc).__name__}, status={exc.status_code})"
+        ) from None
+    except anthropic.AnthropicError as exc:
+        raise GenerationUnavailable(
+            f"answer provider failed ({type(exc).__name__}, status=None)"
+        ) from None
+
+
+@dataclass(frozen=True)
+class Completion:
+    """Provider-neutral view of one structured completion."""
+
+    model: str | None
+    text: str | None
+    stop: Literal["stop", "length", "refusal", "other"]
+    input_tokens: int | None
+    output_tokens: int | None
+
+
+def normalize(response: "ChatCompletion | Message") -> Completion:
+    if hasattr(response, "choices"):  # OpenAI-compatible Chat Completions
+        usage = response.usage
+        tokens = (
+            (usage.prompt_tokens, usage.completion_tokens) if usage else (None, None)
+        )
+        if not response.choices:
+            return Completion(response.model, None, "other", *tokens)
+        choice = response.choices[0]
+        if choice.message.refusal or choice.finish_reason == "content_filter":
+            stop = "refusal"
+        else:
+            stop = {"stop": "stop", "length": "length"}.get(
+                choice.finish_reason, "other"
+            )
+        return Completion(response.model, choice.message.content, stop, *tokens)
+    usage = response.usage
+    text = "".join(b.text for b in response.content if b.type == "text")
+    return Completion(
+        response.model,
+        text or None,
+        {"end_turn": "stop", "max_tokens": "length", "refusal": "refusal"}.get(
+            response.stop_reason, "other"
+        ),
+        usage.input_tokens if usage else None,
+        usage.output_tokens if usage else None,
+    )
+
+
 def read_generation(
-    response: "ChatCompletion", provider: str, model: str
+    response: "ChatCompletion | Message", provider: str, model: str
 ) -> Generation:
     outcome, info = _read(response, provider, model, AnswerDraft, PROMPT_VERSION)
     return Generation(outcome=outcome, info=info)
 
 
 def read_repair(
-    response: "ChatCompletion", provider: str, model: str
+    response: "ChatCompletion | Message", provider: str, model: str
 ) -> RepairGeneration:
     outcome, info = _read(response, provider, model, RepairDraft, REPAIR_VERSION)
     return RepairGeneration(outcome=outcome, info=info)
@@ -199,29 +278,28 @@ T = TypeVar("T", bound=BaseModel)
 
 
 def _read(
-    response: "ChatCompletion", provider: str, model: str, schema: type[T], version: str
+    response: "ChatCompletion | Message",
+    provider: str,
+    model: str,
+    schema: type[T],
+    version: str,
 ) -> tuple[T | GenerationIssue, GenerationInfo]:
+    completion = normalize(response)
     info = GenerationInfo(
         provider=provider,
-        model=response.model or model,
+        model=completion.model or model,
         prompt_version=version,
-        input_tokens=response.usage.prompt_tokens if response.usage else None,
-        output_tokens=response.usage.completion_tokens if response.usage else None,
+        input_tokens=completion.input_tokens,
+        output_tokens=completion.output_tokens,
     )
-    if not response.choices:
-        return "invalid_model_output", info
-    choice = response.choices[0]
-    if choice.message.refusal or choice.finish_reason == "content_filter":
+    if completion.stop == "refusal":
         return "model_refusal", info
-    if (
-        choice.finish_reason == "length"
-        or (info.output_tokens or 0) > MAX_OUTPUT_TOKENS
-    ):
+    if completion.stop == "length" or (info.output_tokens or 0) > MAX_OUTPUT_TOKENS:
         return "output_limit", info
-    if choice.finish_reason != "stop" or not choice.message.content:
+    if completion.stop != "stop" or not completion.text:
         return "invalid_model_output", info
     try:
-        draft = schema.model_validate_json(choice.message.content)
+        draft = schema.model_validate_json(completion.text)
     except ValidationError:
         return "invalid_model_output", info
     return draft, info

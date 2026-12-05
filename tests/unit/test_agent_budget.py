@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from enterprise_agent.agent.budget import Budget, RunStopped
 from enterprise_agent.agent.contracts import DEFAULT_MODEL, AgentSettings, ModelCall
-from enterprise_agent.agent.planning import OpenAIPlanner
+from enterprise_agent.agent.planning import ClaudePlanner
 from enterprise_agent.agent.tools import MeteredEmbeddings
 from enterprise_agent.embeddings import ModelSpec
 from enterprise_agent.generation import chat
@@ -56,9 +56,11 @@ def test_deadline_stops_blocking_work_and_forbids_another_call():
 
 
 def test_model_switch_requires_matching_rates_and_limits_are_finite(monkeypatch):
-    assert AgentSettings().model == "gpt-5.4-mini"
-    monkeypatch.setenv("RAG_AGENT_MODEL", "gpt-5.4-mini-2026-03-17")
-    assert AgentSettings.from_env().output_usd_per_million == Decimal("4.50")
+    for name in ("INPUT", "OUTPUT"):
+        monkeypatch.delenv(f"RAG_AGENT_{name}_USD_PER_MILLION", raising=False)
+    assert AgentSettings().model == "claude-haiku-5-5"
+    monkeypatch.setenv("RAG_AGENT_MODEL", "claude-haiku-5-5")
+    assert AgentSettings.from_env().output_usd_per_million == Decimal("0.50")
     monkeypatch.setenv("RAG_AGENT_MODEL", "another-model")
     with pytest.raises(ValidationError, match="RAG_AGENT_INPUT_USD_PER_MILLION"):
         AgentSettings.from_env()
@@ -91,15 +93,14 @@ def test_optional_repair_denied_by_budget_does_not_dispatch_or_charge(
     monkeypatch, limits
 ):
     budget = Budget(AgentSettings(**limits))
-    monkeypatch.setenv("OPENAI_API_KEY", "test")
     monkeypatch.setattr(
         chat,
-        "request_completion",
+        "request_message",
         lambda *_a, **_kw: pytest.fail("Unexpected dispatch"),
     )
     claim = DraftClaim(kind="fact", text="Ari owns snapshots.", citations=["E1.1"])
     assert (
-        OpenAIPlanner(budget).repair("Who owns it?", {0: claim}, {"E1.1": claim.text})
+        ClaudePlanner(budget).repair("Who owns it?", {0: claim}, {"E1.1": claim.text})
         is None
     )
     assert not budget.trace.model_calls and budget.trace.accounted_tokens == 0
@@ -107,19 +108,15 @@ def test_optional_repair_denied_by_budget_does_not_dispatch_or_charge(
 
 def test_completed_agent_repair_is_metered_as_a_separate_stage(monkeypatch):
     budget = Budget(AgentSettings())
-    monkeypatch.setenv("OPENAI_API_KEY", "test")
-    choice = SimpleNamespace(
-        finish_reason="stop",
-        message=SimpleNamespace(refusal=None, content='{"parts":[]}'),
-    )
     response = SimpleNamespace(
         model=DEFAULT_MODEL,
-        choices=[choice],
-        usage=SimpleNamespace(prompt_tokens=38, completion_tokens=7),
+        content=[SimpleNamespace(type="text", text='{"parts":[]}')],
+        stop_reason="end_turn",
+        usage=SimpleNamespace(input_tokens=38, output_tokens=7),
     )
-    monkeypatch.setattr(chat, "request_completion", lambda *_a, **_kw: response)
+    monkeypatch.setattr(chat, "request_message", lambda *_a, **_kw: response)
     claim = DraftClaim(kind="fact", text="Ari owns snapshots.", citations=["E1.1"])
-    repaired = OpenAIPlanner(budget).repair(
+    repaired = ClaudePlanner(budget).repair(
         "Who owns it?", {0: claim}, {"E1.1": claim.text}
     )
     assert repaired.info.output_tokens == 7
