@@ -1,5 +1,4 @@
 import json
-import os
 from typing import TYPE_CHECKING, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -14,7 +13,7 @@ from enterprise_agent.generation.contracts import (
 )
 
 if TYPE_CHECKING:
-    from openai.types.chat import ChatCompletion
+    from anthropic.types import Message
 
 
 class Plan(BaseModel):
@@ -57,23 +56,21 @@ or hybrid. Never repeat a previous query with the same tool. Otherwise set follo
 T = TypeVar("T", bound=BaseModel)
 
 
-def _read(response: "ChatCompletion", schema: type[T]) -> T:
-    if not response.choices:
-        raise RunStopped("invalid_model_output")
-    choice = response.choices[0]
-    if choice.message.refusal or choice.finish_reason == "content_filter":
+def _read(response: "Message", schema: type[T]) -> T:
+    completion = chat.normalize(response)
+    if completion.stop == "refusal":
         raise RunStopped("model_refusal")
-    if choice.finish_reason == "length":
+    if completion.stop == "length":
         raise RunStopped("output_limit")
-    if choice.finish_reason != "stop" or not choice.message.content:
+    if completion.stop != "stop" or not completion.text:
         raise RunStopped("invalid_model_output")
     try:
-        return schema.model_validate_json(choice.message.content)
+        return schema.model_validate_json(completion.text)
     except ValidationError:
         raise RunStopped("invalid_model_output") from None
 
 
-class OpenAIPlanner:
+class ClaudePlanner:
     def __init__(self, budget: Budget):
         self.budget = budget
 
@@ -82,7 +79,7 @@ class OpenAIPlanner:
         stage: Literal["plan", "review", "generate", "repair"],
         payload: dict,
         output_limit: int,
-    ) -> "ChatCompletion":
+    ) -> "Message":
         settings = self.budget.trace.settings
         # A byte-level token occupies at least one UTF-8 byte. Include the schema
         # and reserve additional space for the provider's message formatting.
@@ -95,32 +92,21 @@ class OpenAIPlanner:
             cost_usd=0,
         )
         rates = (settings.input_usd_per_million, settings.output_usd_per_million)
-        key = os.getenv("OPENAI_API_KEY")
-        if not key:
-            raise chat.GenerationUnavailable("set OPENAI_API_KEY for agentic retrieval")
         self.budget.reserve(call, *rates)
         self.budget.trace.last_stage = stage
         response = self.budget.wait_for(
-            lambda: chat.request_completion(
+            lambda: chat.request_message(
                 settings.model,
                 payload,
-                base_url="https://api.openai.com/v1",
-                api_key=key,
-                limits={
-                    "max_completion_tokens": output_limit,
-                    "service_tier": "default",
-                    "store": False,
-                },
+                max_tokens=output_limit,
                 timeout=self.budget.remaining(),
             )
         )
-        call.model = response.model or settings.model
-        if response.usage:
+        completion = chat.normalize(response)
+        call.model = completion.model or settings.model
+        if completion.input_tokens is not None and completion.output_tokens is not None:
             self.budget.settle(
-                call,
-                response.usage.prompt_tokens,
-                response.usage.completion_tokens,
-                *rates,
+                call, completion.input_tokens, completion.output_tokens, *rates
             )
         self.budget.remaining()
         return response
@@ -166,7 +152,7 @@ class OpenAIPlanner:
             "generate", chat.answer_payload(question, passages), chat.MAX_OUTPUT_TOKENS
         )
         return chat.read_generation(
-            response, "openai", self.budget.trace.settings.model
+            response, "anthropic", self.budget.trace.settings.model
         )
 
     def repair(
@@ -187,4 +173,4 @@ class OpenAIPlanner:
             ):
                 return None
             raise
-        return chat.read_repair(response, "openai", self.budget.trace.settings.model)
+        return chat.read_repair(response, "anthropic", self.budget.trace.settings.model)

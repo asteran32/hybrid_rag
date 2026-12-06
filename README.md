@@ -40,11 +40,11 @@ export EMBEDDING_PROVIDER=qwen3 EMBEDDING_INPUT=title_body
 .venv/bin/enterprise-agent build-corpus-vectors --input "$CORPUS_DATASET"
 ```
 
-다음 예시는 접근 범위가 Jira와 Slack으로 설정된 인스턴스에서 원문을 검색하고 답변을 생성합니다. OpenAI 답변을 실행하려면 로컬 환경에 `OPENAI_API_KEY`가 있어야 합니다. 같은 검색 방식과 문서 깊이·본문 예산을 HTTP `POST /answer`에도 지정할 수 있습니다.
+다음 예시는 접근 범위가 Jira와 Slack으로 설정된 인스턴스에서 원문을 검색하고 답변을 생성합니다. Claude 답변을 실행하려면 `ant auth login`으로 로그인하거나 `ANTHROPIC_API_KEY`를 설정해야 합니다. 같은 검색 방식과 문서 깊이·본문 예산을 HTTP `POST /answer`에도 지정할 수 있습니다.
 
 ```bash
 export ANSWER_ACCESS_SCOPE='{"source_types":["jira","slack"]}'
-export ANSWER_PROVIDER=openai ANSWER_MODEL=gpt-5.4-mini-2026-03-17
+export ANSWER_PROVIDER=anthropic ANSWER_MODEL=claude-haiku-5-5
 rag_question="Under what conditions can we re-enable v2 for Northwind's long-context workload on L40S?"
 .venv/bin/enterprise-agent search "$rag_question" --method linked-phrase --top-k 10
 .venv/bin/enterprise-agent answer "$rag_question" --method linked-phrase \
@@ -170,7 +170,7 @@ flowchart TD
 | `src/enterprise_agent/embeddings.py` | 공통 임베딩 인터페이스, Qwen3-Embedding, Model2Vec, BGE-M3 및 OpenAI 어댑터 |
 | `src/enterprise_agent/retrieval/` | 공통 `search(query, k, filters)` 인터페이스와 RRF |
 | `src/enterprise_agent/generation/` | 근거 선택, 구조화된 답변 생성, 부분 답변·보류 판정 |
-| `src/enterprise_agent/agent/` | LangGraph의 계획·검색·근거 검토·재검색 분기, OpenAI 호출 예산과 요청별 실행 기록 |
+| `src/enterprise_agent/agent/` | LangGraph의 계획·검색·근거 검토·재검색 분기, Claude 호출 예산과 요청별 실행 기록 |
 | `src/enterprise_agent/validation/` | 인용할 원문 구간과 요청별 ID 구성, 권한·위치 대조, 로컬 자연어 추론(NLI) 모델로 주장과 반대 근거 검토 |
 | `src/enterprise_agent/api.py` | CLI와 같은 답변 파이프라인을 사용하는 FastAPI `POST /answer` |
 | `src/enterprise_agent/evaluation/` | 평가 전용 질문 로딩, 원본 문서 단위 지표, JSON 보고서 |
@@ -214,7 +214,7 @@ uv pip install onnxruntime-gpu nvidia-cublas-cu12 nvidia-cudnn-cu12
 
 - 로컬 `llama-server`(`ANSWER_PROVIDER=local`)로 답변 모델을 실행할 때는 `-ngl 99` 옵션을 추가해 모델 레이어를 GPU에 올립니다.
 - 현재 저장소의 ONNX 로더(`src/enterprise_agent/embeddings.py`, `src/enterprise_agent/retrieval/reranking.py`, `src/enterprise_agent/validation/entailment.py`)는 기본값으로 `providers=["CPUExecutionProvider"]`를 지정합니다. 로컬 임베딩·재정렬·검증을 GPU에서 실행하려면 해당 세션 생성부에 `["CUDAExecutionProvider", "CPUExecutionProvider"]`를 적용해야 합니다.
-- 로컬 CUDA 실행에는 별도의 API 비용이 들지 않습니다(OpenAI 답변·공식 채점을 사용할 때만 API 요금 발생).
+- 로컬 CUDA 실행에는 별도의 API 비용이 들지 않습니다(Claude 답변이나 OpenAI 공식 채점을 사용할 때만 API 요금 발생).
 
 ### 2. 데이터 준비와 수집
 
@@ -278,7 +278,7 @@ curl -sS http://127.0.0.1:8000/answer \
   -d '{"question":"Which pages host the shift-change companion drawer?","method":"keyword","top_k":3,"source_type":"linear"}'
 ```
 
-두 진입점은 같은 출력 계약을 사용합니다. 기본 검색 방식은 `hybrid`이고, `keyword`는 임베딩 인덱스 없이도 사용할 수 있습니다. `source_type`과 `metadata`로 허용 범위 안의 문서를 더 좁힐 수 있습니다. 호스팅된 OpenAI를 선택하려면 `ANSWER_PROVIDER=openai`, 구조화된 출력을 지원하는 `ANSWER_MODEL`, `OPENAI_API_KEY`를 설정합니다. 이 설정은 질문과 허용된 발췌문을 해당 서비스로 전송하며 사용 요금이 발생할 수 있습니다. 로컬 생성에도 같은 Python SDK를 사용합니다.
+두 진입점은 같은 출력 계약을 사용합니다. 기본 검색 방식은 `hybrid`이고, `keyword`는 임베딩 인덱스 없이도 사용할 수 있습니다. `source_type`과 `metadata`로 허용 범위 안의 문서를 더 좁힐 수 있습니다. 호스팅된 Claude를 선택하려면 `ANSWER_PROVIDER=anthropic`을 지정합니다. `ANSWER_MODEL`의 기본값은 `claude-haiku-5-5`입니다. 인증은 `ant auth login` 프로필 또는 `ANTHROPIC_API_KEY`를 사용합니다. 요청은 Anthropic Messages API의 JSON Schema 구조화 출력(`output_config.format`)을 사용하며, 출력 한도가 작아 추론(thinking)을 끕니다. 따라서 추론을 끌 수 없는 `claude-opus-5-5`, `claude-sonnet-5-5`는 지정할 수 없습니다. 이 설정은 질문과 허용된 발췌문을 Anthropic으로 전송하며 사용 요금이 발생합니다. 로컬 `llama-server` 생성은 OpenAI 호환 Python SDK를 그대로 사용합니다.
 
 | 응답 필드 | 읽는 방법 |
 | --- | --- |
@@ -308,14 +308,14 @@ uv run --locked hf download cross-encoder/ms-marco-MiniLM-L6-v2 \
 
 ### 5. Phase 4 다단계 검색
 
-`agentic`은 OpenAI로 질문을 분류하고 검색 근거를 검토합니다. 답변을 요청하면 같은 OpenAI 모델이 검증할 초안을 생성합니다. 기본 모델은 `gpt-5.4-mini`이며 응답의 `trace.model_calls`에서 각 호출에 사용된 모델 버전을 확인할 수 있습니다. 기본 검색 인덱스는 로컬 Model2Vec을 사용합니다. 질문과 열람이 허용된 발췌문이 OpenAI로 전송됩니다. [OpenAI 모델과 표준 단가](https://developers.openai.com/api/docs/models/gpt-5.4-mini)
+`agentic`은 Claude로 질문을 분류하고 검색 근거를 검토합니다. 답변을 요청하면 같은 Claude 모델이 검증할 초안을 생성합니다. 기본 모델은 `claude-haiku-5-5`이며 응답의 `trace.model_calls`에서 각 호출에 사용된 모델을 확인할 수 있습니다. 질문과 열람이 허용된 발췌문이 Anthropic으로 전송됩니다. 아래 Phase 4 파일럿 수치는 전환 전 OpenAI `gpt-5.4-mini`로 측정한 결과입니다.
 
 1. 단순 질문은 원래 질문으로 하이브리드 검색을 한 번 수행합니다. 복합 질문은 2~3개 하위 질문으로 분해하고 각 질문에 `keyword`, `dense`, `hybrid` 중 하나를 배정합니다.
 2. 여러 검색의 청크 순위를 RRF로 통합합니다. 상위 청크 중 최대 20개에서 원문과 일치하는 발췌문 총 6,000자 이내를 검토하고, 각 하위 질문을 뒷받침하는 인용 위치를 기록합니다.
 3. 미해결 하위 질문이 있으면 발췌문에서 찾은 이름이나 식별자로 다음 검색을 제안할 수 있습니다. 예를 들어 Slack 논의와 GitHub 변경을 비교할 때 Slack에서 발견한 PR 번호로 GitHub 근거를 다시 찾을 수 있습니다. 같은 검색어와 도구를 반복하면 종료합니다.
 4. 답변은 Phase 3의 원문·인용·주장 검증을 거칩니다. 일부만 확인했으면 부분 답변을 반환하고, 근거가 없거나 이미 검토한 문서의 내용·열람 조건이 바뀌면 답변을 보류합니다.
 
-`.env`에 `OPENAI_API_KEY`와 `ANSWER_ACCESS_SCOPE`를 설정하고, 하이브리드 검색용 인덱스를 준비합니다. 예를 들어 Slack과 GitHub를 열람할 수 있는 인스턴스는 `ANSWER_ACCESS_SCOPE='{"source_types":["slack","github"]}'`를 사용합니다. 같은 허용 목록과 요청의 메타데이터 필터가 모든 검색·재검색·원문 대조에 적용됩니다.
+`ant auth login`으로 로그인하거나 `.env`에 `ANTHROPIC_API_KEY`를 설정하고, `ANSWER_ACCESS_SCOPE`를 지정한 뒤, 하이브리드 검색용 인덱스를 준비합니다. 예를 들어 Slack과 GitHub를 열람할 수 있는 인스턴스는 `ANSWER_ACCESS_SCOPE='{"source_types":["slack","github"]}'`를 사용합니다. 같은 허용 목록과 요청의 메타데이터 필터가 모든 검색·재검색·원문 대조에 적용됩니다.
 
 ```bash
 uv sync --locked --extra answer --extra api
@@ -332,7 +332,7 @@ HTTP에서는 기존 `POST /answer` 요청에 `"method":"agentic"`을 지정합�
 | 입력·출력 토큰 합계 | 64,000 | `RAG_AGENT_MAX_TOKENS` |
 | 추정 API 비용 | US$0.05 | `RAG_AGENT_MAX_COST_USD` |
 
-계획·근거 검토·답변 생성과 유료 질의 임베딩은 한 예산을 공유합니다. 호출 전에 입력 UTF-8 바이트 수와 서식 여유분, 최대 출력 토큰으로 비용을 예약합니다. 사용량이 도착하면 보고된 토큰으로 다시 계산합니다. 시간 만료 등으로 이미 전송한 요청의 사용량을 받지 못하면 예약액을 유지합니다. 비용은 설정 단가 기준 추정치입니다. `gpt-5.4-mini`와 `gpt-5.4-mini-2026-03-17`에는 기본 단가가 적용됩니다. 다른 모델을 지정하면 백만 토큰당 입력·출력 단가를 함께 설정합니다. 비용·시간·토큰 한도에 도달하면 `trace.stop_reason`에 원인이 기록됩니다. [환경 설정 예시](.env.example)
+계획·근거 검토·답변 생성과 유료 질의 임베딩은 한 예산을 공유합니다. 호출 전에 입력 UTF-8 바이트 수와 서식 여유분, 최대 출력 토큰으로 비용을 예약합니다. 사용량이 도착하면 보고된 토큰으로 다시 계산합니다. 시간 만료 등으로 이미 전송한 요청의 사용량을 받지 못하면 예약액을 유지합니다. 비용은 설정 단가 기준 추정치입니다. 기본 모델 `claude-haiku-5-5`에는 기본 단가(백만 토큰당 입력 US$0.10, 출력 US$0.50)가 적용됩니다. 다른 모델을 지정하면 백만 토큰당 입력·출력 단가를 함께 설정합니다. 비용·시간·토큰 한도에 도달하면 `trace.stop_reason`에 원인이 기록됩니다. [환경 설정 예시](.env.example)
 
 ### 6. 평가와 테스트
 

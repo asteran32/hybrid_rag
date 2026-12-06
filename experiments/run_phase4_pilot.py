@@ -1,4 +1,4 @@
-"""Reproduce the 30-question OpenAI pilot on the 180-document benchmark snapshot."""
+"""Reproduce the 30-question Phase 4 pilot (Claude agentic vs hybrid) on the 180-document snapshot."""
 
 import argparse
 import fcntl
@@ -114,7 +114,7 @@ def run_question(
     output = directory / f"{prefix}.json"
     journal = directory / f"{prefix}-calls.jsonl"
     error_path = directory / f"{prefix}-error.json"
-    send = chat.request_completion
+    send = chat.request_message
     with journal.open("a+", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if output.exists():
@@ -131,16 +131,18 @@ def run_question(
             stage = payload["response_format"]["json_schema"]["name"]
             started = perf_counter()
             response = send(model, payload, **options)
+            usage = response.usage
             entry = {
                 "stage": stage,
                 "id": response.id,
                 "requested_model": model,
                 "model": response.model,
-                "tier": response.service_tier,
-                "usage": response.usage.model_dump() if response.usage else None,
-                "content": response.choices[0].message.content
-                if response.choices
-                else None,
+                "tier": usage.service_tier if usage else None,
+                "stop_reason": response.stop_reason,
+                "usage": usage.model_dump(mode="json") if usage else None,
+                "content": "".join(
+                    b.text for b in response.content if b.type == "text"
+                ),
                 "elapsed_ms": (perf_counter() - started) * 1000,
             }
             # A timed-out worker may receive usage after the graph has returned.
@@ -148,7 +150,7 @@ def run_question(
                 print(json.dumps(entry, ensure_ascii=False), file=log)
             return response
 
-        chat.request_completion = observed_request
+        chat.request_message = observed_request
         try:
             result = run_agent(
                 db,
@@ -170,7 +172,7 @@ def run_question(
             write_report(error_path, error)
             raise RuntimeError(str(error)) from None
         finally:
-            chat.request_completion = send
+            chat.request_message = send
         row = {
             **case,
             "started_at": started_at,
@@ -196,7 +198,7 @@ def main() -> None:
     parser.add_argument(
         "--output",
         type=Path,
-        default=ROOT / "experiments/results/phase4-openai-pilot30" / DEFAULT_MODEL,
+        default=ROOT / "experiments/results/phase4-anthropic-pilot30" / DEFAULT_MODEL,
     )
     args = parser.parse_args()
     load_dotenv(ROOT / ".env")
@@ -207,7 +209,7 @@ def main() -> None:
         questions = {
             q.question_id: q for q in map(PilotQuestion.model_validate_json, lines)
         }
-    if os.getenv("EMBEDDING_PROVIDER", "model2vec") != "model2vec":
+    if os.getenv("EMBEDDING_PROVIDER", "qwen3") not in {"qwen3", "model2vec"}:
         raise ValueError("this experiment uses local embeddings")
     if AgentSettings.from_env() != AgentSettings():
         raise ValueError("this experiment uses the published Phase 4 defaults")

@@ -4,7 +4,7 @@ from psycopg import Connection
 
 from enterprise_agent.agent.budget import Budget
 from enterprise_agent.agent.contracts import AgentSettings
-from enterprise_agent.agent.planning import OpenAIPlanner
+from enterprise_agent.agent.planning import ClaudePlanner
 from enterprise_agent.agent.tools import SearchTools, TimedSearchStore
 from enterprise_agent.generation.chat import GenerationUnavailable
 from enterprise_agent.generation.contracts import SearchRequest
@@ -35,7 +35,7 @@ def run_agent(
         ),
         want_answer=want_answer,
         budget=budget,
-        planner=OpenAIPlanner(budget),
+        planner=ClaudePlanner(budget),
         tools=SearchTools(store, budget, request.candidates, request.rrf_constant),
         store=store,
         classify=classify_local,
