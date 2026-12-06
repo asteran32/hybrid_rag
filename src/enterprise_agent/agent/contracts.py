@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from enterprise_agent.models import DocumentID
 
-DEFAULT_MODEL = "gpt-5.4-mini"
+DEFAULT_MODEL = "claude-haiku-5-5"  # Keep in sync with chat.DEFAULT_ANTHROPIC_MODEL.
 PROMPT_VERSION = "agentic-retrieval-v1"
 Tool = Literal["keyword", "dense", "hybrid"]
 Complexity = Literal["simple", "complex"]
@@ -34,13 +34,14 @@ class AgentSettings(BaseModel):
     max_seconds: float = Field(default=60, gt=0)
     max_tokens: int = Field(default=64000, ge=0)
     max_cost_usd: Decimal = Field(default=Decimal("0.05"), ge=0)
-    input_usd_per_million: Decimal = Field(default=Decimal("0.75"), gt=0)
-    output_usd_per_million: Decimal = Field(default=Decimal("4.50"), gt=0)
+    # Claude Haiku 5.5 list prices for prompts up to 100K tokens.
+    input_usd_per_million: Decimal = Field(default=Decimal("0.10"), gt=0)
+    output_usd_per_million: Decimal = Field(default=Decimal("0.50"), gt=0)
 
     @model_validator(mode="after")
     def require_model_prices(self) -> Self:
         if (
-            self.model not in {DEFAULT_MODEL, "gpt-5.4-mini-2026-03-17"}
+            self.model != DEFAULT_MODEL
             and not {"input_usd_per_million", "output_usd_per_million"}
             <= self.model_fields_set
         ):
