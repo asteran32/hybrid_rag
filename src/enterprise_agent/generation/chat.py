@@ -28,6 +28,9 @@ if TYPE_CHECKING:
 
 MAX_OUTPUT_TOKENS = 1200
 DEFAULT_ANTHROPIC_MODEL = "claude-haiku-5-5"
+NO_CREDENTIALS = (
+    "no Anthropic credentials: run `ant auth login` or set ANTHROPIC_API_KEY"
+)
 
 
 class GenerationUnavailable(RuntimeError):
@@ -214,10 +217,17 @@ def request_message(
         raise GenerationUnavailable(
             f"answer provider failed ({type(exc).__name__}, status={exc.status_code})"
         ) from None
+    except anthropic.CredentialsError:
+        raise GenerationUnavailable(NO_CREDENTIALS) from None
     except anthropic.AnthropicError as exc:
         raise GenerationUnavailable(
             f"answer provider failed ({type(exc).__name__}, status=None)"
         ) from None
+    except TypeError as exc:
+        # The SDK raises TypeError when no credential source resolves.
+        if "authentication" not in str(exc):
+            raise
+        raise GenerationUnavailable(NO_CREDENTIALS) from None
 
 
 @dataclass(frozen=True)

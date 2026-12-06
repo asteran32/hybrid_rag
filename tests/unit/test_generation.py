@@ -285,6 +285,18 @@ def test_invalid_generation_configuration_fails_before_network(monkeypatch):
         chat.generate("q", {})
 
 
+@pytest.mark.llm
+def test_missing_anthropic_credentials_fail_with_guidance(monkeypatch, tmp_path):
+    pytest.importorskip("anthropic")
+    monkeypatch.setenv("ANSWER_PROVIDER", "anthropic")
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ANTHROPIC_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    with pytest.raises(chat.GenerationUnavailable, match="ant auth login"):
+        chat.generate("q", {"E1": "a"})
+
+
 def _anthropic_with(monkeypatch, transport):
     sdk = pytest.importorskip("anthropic")
     httpx2 = pytest.importorskip("httpx2")
